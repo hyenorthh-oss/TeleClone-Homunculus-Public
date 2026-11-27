@@ -477,7 +477,7 @@ fun ClonagemScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp)
-                .height(50.dp),
+                .heightIn(min = 50.dp),
         ) {
             Text(
                 text = when {
@@ -486,7 +486,8 @@ fun ClonagemScreen(
                     else -> "Começar Clonagem"
                 },
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.ExtraBold,
+                color = palette.onAccent,
+            fontWeight = FontWeight.ExtraBold,
             )
         }
     }
@@ -777,7 +778,8 @@ private fun CompletedSummaryPanel(
                 Text(
                     text = "Concluído",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.onAccent,
+            fontWeight = FontWeight.ExtraBold,
                 )
             }
         }
