@@ -104,6 +104,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _reportExportMessage = MutableStateFlow<String?>(null)
     val reportExportMessage: StateFlow<String?> = _reportExportMessage.asStateFlow()
 
+    private val isStartingCloning = java.util.concurrent.atomic.AtomicBoolean(false)
+
     init {
         viewModelScope.launch {
             authState.collect { state ->
@@ -286,54 +288,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startCloning(context: Context, source: TelegramChatItem, target: TelegramChatItem) {
-        val currentActive = serviceProgress.value.activeTask ?: activeDbTask.value
-        if (CloneTaskStatus.isActiveOrRunning(currentActive?.status) ||
-            currentActive?.status == CloneTaskStatus.COMPLETED
-        ) {
+        if (!isStartingCloning.compareAndSet(false, true)) {
             return
         }
-        if (source.id == target.id) return
+        try {
+            val currentActive = serviceProgress.value.activeTask ?: activeDbTask.value
+            if (CloneTaskStatus.isActiveOrRunning(currentActive?.status) ||
+                currentActive?.status == CloneTaskStatus.COMPLETED
+            ) {
+                return
+            }
+            if (source.id == target.id) return
 
-        val config = _batchModeConfig.value
-        val validation = BatchModeValidator.validate(config)
-        if (!BatchModeValidator.canStartCloning(
-                hasValidSourceAndTarget = true,
-                isTaskRunning = false,
-                config = config,
-                validation = validation,
-            )
-        ) {
-            return
-        }
+            val config = _batchModeConfig.value
+            val validation = BatchModeValidator.validate(config)
+            if (!BatchModeValidator.canStartCloning(
+                    hasValidSourceAndTarget = true,
+                    isTaskRunning = false,
+                    config = config,
+                    validation = validation,
+                )
+            ) {
+                return
+            }
 
-        val generateCodes = cloneSettings.value.generateCodeIndex
-        if (config.isBatchMode) {
-            val minMs = ((validation.jitterMinSeconds ?: 5.0) * 1000.0).toLong().coerceAtLeast(0L)
-            val maxMs = ((validation.jitterMaxSeconds ?: 8.0) * 1000.0).toLong().coerceAtLeast(minMs)
-            CloneForegroundService.startCloning(
-                context = context,
-                sourceChatId = source.id,
-                sourceTitle = source.title,
-                targetChatId = target.id,
-                targetTitle = target.title,
-                isBatchMode = true,
-                batchBlockSize = validation.blockSize ?: 100,
-                batchJitterMinMs = minMs,
-                batchJitterMaxMs = maxMs,
-                preserveAlbumIntegrity = config.preserveAlbumIntegrity,
-                prefetchEnabled = config.prefetchEnabled,
-                generateCodeIndex = generateCodes,
-            )
-        } else {
-            CloneForegroundService.startCloning(
-                context = context,
-                sourceChatId = source.id,
-                sourceTitle = source.title,
-                targetChatId = target.id,
-                targetTitle = target.title,
-                isBatchMode = false,
-                generateCodeIndex = generateCodes,
-            )
+            val generateCodes = cloneSettings.value.generateCodeIndex
+            if (config.isBatchMode) {
+                val minMs = ((validation.jitterMinSeconds ?: 5.0) * 1000.0).toLong().coerceAtLeast(0L)
+                val maxMs = ((validation.jitterMaxSeconds ?: 8.0) * 1000.0).toLong().coerceAtLeast(minMs)
+                CloneForegroundService.startCloning(
+                    context = context,
+                    sourceChatId = source.id,
+                    sourceTitle = source.title,
+                    targetChatId = target.id,
+                    targetTitle = target.title,
+                    isBatchMode = true,
+                    batchBlockSize = validation.blockSize ?: 100,
+                    batchJitterMinMs = minMs,
+                    batchJitterMaxMs = maxMs,
+                    preserveAlbumIntegrity = config.preserveAlbumIntegrity,
+                    prefetchEnabled = config.prefetchEnabled,
+                    generateCodeIndex = generateCodes,
+                )
+            } else {
+                CloneForegroundService.startCloning(
+                    context = context,
+                    sourceChatId = source.id,
+                    sourceTitle = source.title,
+                    targetChatId = target.id,
+                    targetTitle = target.title,
+                    isBatchMode = false,
+                    generateCodeIndex = generateCodes,
+                )
+            }
+        } finally {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(1000L)
+                isStartingCloning.set(false)
+            }
         }
     }
 

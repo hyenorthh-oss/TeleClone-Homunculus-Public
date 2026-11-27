@@ -53,13 +53,14 @@ object ProtectedContentReuploader {
         } else {
             originalText.text
         }
-        val entities = if (cleanedText == originalText.text) {
+        val finalText = if (cleanedText.isBlank()) originalText.text else cleanedText
+        val entities = if (finalText == originalText.text) {
             originalText.entities ?: emptyArray()
         } else {
             emptyArray()
         }
         return TdApi.InputMessageText().apply {
-            text = TdApi.FormattedText(cleanedText, entities)
+            text = TdApi.FormattedText(finalText, entities)
             clearDraft = true
         }
     }
@@ -69,6 +70,10 @@ object ProtectedContentReuploader {
         localPath: String,
         settings: CloneSettings,
     ): TdApi.InputMessageContent? {
+        val fileOnDisk = java.io.File(localPath)
+        if (!fileOnDisk.exists() || fileOnDisk.length() <= 0L) {
+            throw IllegalStateException("Arquivo local de mídia inválido ou ausente no disco: $localPath")
+        }
         val localFile = TdApi.InputFileLocal(localPath)
 
         fun cleanCaption(caption: TdApi.FormattedText?): TdApi.FormattedText {

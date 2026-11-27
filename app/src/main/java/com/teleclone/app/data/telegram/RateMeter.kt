@@ -90,9 +90,9 @@ class RateMeter(
             val mins = (seconds % 3600L) / 60L
             val secs = seconds % 60L
             return when {
-                hrs > 0L -> String.format("%dh %02dm", hrs, mins)
-                mins > 0L -> String.format("%02dm %02ds", mins, secs)
-                else -> String.format("%02ds", secs)
+                hrs > 0L -> String.format(java.util.Locale.US, "%dh %02dm", hrs, mins)
+                mins > 0L -> String.format(java.util.Locale.US, "%02dm %02ds", mins, secs)
+                else -> String.format(java.util.Locale.US, "%02ds", secs)
             }
         }
     }
