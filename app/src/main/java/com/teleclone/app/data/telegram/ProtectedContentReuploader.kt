@@ -70,9 +70,12 @@ object ProtectedContentReuploader {
         localPath: String,
         settings: CloneSettings,
     ): TdApi.InputMessageContent? {
+        if (localPath.isBlank()) {
+            throw IllegalStateException("Caminho do arquivo local de mídia está vazio")
+        }
         val fileOnDisk = java.io.File(localPath)
-        if (!fileOnDisk.exists() || fileOnDisk.length() <= 0L) {
-            throw IllegalStateException("Arquivo local de mídia inválido ou ausente no disco: $localPath")
+        if (fileOnDisk.exists() && fileOnDisk.length() <= 0L) {
+            throw IllegalStateException("Arquivo local de mídia corrompido (0 bytes): $localPath")
         }
         val localFile = TdApi.InputFileLocal(localPath)
 

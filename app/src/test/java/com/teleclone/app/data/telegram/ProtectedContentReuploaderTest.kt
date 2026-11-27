@@ -277,7 +277,7 @@ class ProtectedContentReuploaderTest {
     }
 
     @Test
-    fun `buildMediaInputContent throws on non-existent local media file`() {
+    fun `buildMediaInputContent throws on empty path or zero byte media file`() {
         val photoMsg = TdApi.Message().apply {
             id = 99L
             content = TdApi.MessagePhoto().apply {
@@ -292,15 +292,31 @@ class ProtectedContentReuploaderTest {
             }
         }
 
+        // Caminho vazio
         try {
             ProtectedContentReuploader.buildMediaInputContent(
                 msg = photoMsg,
-                localPath = "/caminho/inexistente/foto.jpg",
+                localPath = "   ",
                 settings = CloneSettings(),
             )
-            fail("Deveria ter lançado IllegalStateException para arquivo inexistente")
+            fail("Deveria ter lançado IllegalStateException para caminho vazio")
         } catch (e: IllegalStateException) {
-            assertTrue(e.message?.contains("inválido ou ausente") == true)
+            assertTrue(e.message?.contains("vazio") == true)
+        }
+
+        // Arquivo de 0 bytes existente em disco
+        val emptyTemp = java.io.File.createTempFile("empty_media_test", ".tmp")
+        try {
+            ProtectedContentReuploader.buildMediaInputContent(
+                msg = photoMsg,
+                localPath = emptyTemp.absolutePath,
+                settings = CloneSettings(),
+            )
+            fail("Deveria ter lançado IllegalStateException para arquivo corrompido de 0 bytes")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("0 bytes") == true)
+        } finally {
+            emptyTemp.delete()
         }
     }
 }
