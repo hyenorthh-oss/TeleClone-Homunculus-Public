@@ -1,0 +1,40 @@
+package com.teleclone.app.data.telegram
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class RateMeterTest {
+
+    @Test
+    fun `computes sliding window msg per min, msg per hour, and ETA accurately`() {
+        var now = 0L
+        val meter = RateMeter(
+            windowMs = 60_000L,
+            minSpanMs = 10_000L,
+            nowMs = { now },
+        )
+
+        assertEquals(0.0, meter.messagesPerMinute(), 0.001)
+        assertNull(meter.estimatedRemainingSeconds(50))
+
+        // Record 30 messages over 30 seconds -> 60 msg/min = 3600 msg/h
+        meter.recordConfirmed(10, timestampMs = 0L)
+        now = 15_000L
+        meter.recordConfirmed(10, timestampMs = 15_000L)
+        now = 30_000L
+        meter.recordConfirmed(10, timestampMs = 30_000L)
+
+        val snap = meter.snapshot(remainingItems = 60, now = 30_000L)
+        assertEquals(60.0, snap.messagesPerMinute, 0.01)
+        assertEquals(3600.0, snap.messagesPerHour, 0.5)
+        assertEquals(60L, snap.etaSeconds)
+        assertEquals("01m 00s", RateMeter.formatEta(snap.etaSeconds))
+
+        // Slide past window: at 95_000ms, sample at 0ms & 15_000ms expired -> only 10 remain over 60s = 10 msg/min
+        now = 95_000L
+        val prunedSnap = meter.snapshot(remainingItems = 10, now = 95_000L)
+        assertEquals(10.0, prunedSnap.messagesPerMinute, 0.01)
+        assertEquals(60L, prunedSnap.etaSeconds)
+    }
+}

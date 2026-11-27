@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background_deep">#FFEEE4F5</color>
+    <color name="background_obsidian">#FF050505</color>
+    <color name="accent_purple">#FF623C7E</color>
+    <color name="accent_red">#FF9B6BC2</color>
+    <color name="text_primary">#FF2C183A</color>
+</resources>
