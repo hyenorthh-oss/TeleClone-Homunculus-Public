@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -55,6 +57,9 @@ class CloneForegroundService : Service() {
     @Volatile
     private var latestActiveCode: String? = null
 
+    @Volatile
+    private var wakeLock: PowerManager.WakeLock? = null
+
     private lateinit var database: AppDatabase
     private lateinit var settingsDataStore: SettingsDataStore
     private lateinit var notificationManager: NotificationManager
@@ -83,8 +88,7 @@ class CloneForegroundService : Service() {
                 val prefetchEnabled = intent.getBooleanExtra(EXTRA_PREFETCH_ENABLED, false)
                 val generateCodeIndex = intent.getBooleanExtra(EXTRA_GENERATE_CODE_INDEX, false)
 
-                startForeground(
-                    NOTIFICATION_ID,
+                startForegroundCompat(
                     buildNotification(
                         sourceTitle = sourceTitle,
                         targetTitle = targetTitle,
@@ -116,8 +120,7 @@ class CloneForegroundService : Service() {
             ACTION_RESUME -> {
                 val taskId = intent.getLongExtra(EXTRA_TASK_ID, 0L)
                 val current = activeLoopTask ?: _progressState.value.activeTask
-                startForeground(
-                    NOTIFICATION_ID,
+                startForegroundCompat(
                     buildNotification(
                         sourceTitle = current?.sourceTitle.orEmpty(),
                         targetTitle = current?.targetTitle.orEmpty(),
@@ -140,6 +143,46 @@ class CloneForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = powerManager?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "TeleCloneHomunculus::CloneWakeLock"
+            )?.apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L) // 6h timeout
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire wake lock", e)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to release wake lock", e)
+        } finally {
+            wakeLock = null
+        }
+    }
+
     private fun startOrResumeCloning(
         sourceChatId: Long,
         sourceTitle: String,
@@ -155,6 +198,7 @@ class CloneForegroundService : Service() {
         generateCodeIndex: Boolean,
     ) {
         cloneJob?.cancel()
+        acquireWakeLock()
         cloneJob = serviceScope.launch {
             val dao = database.cloneTaskDao()
             val now = System.currentTimeMillis()
@@ -233,6 +277,7 @@ class CloneForegroundService : Service() {
 
     private fun resumeTaskById(taskId: Long) {
         cloneJob?.cancel()
+        acquireWakeLock()
         cloneJob = serviceScope.launch {
             val dao = database.cloneTaskDao()
             val task = if (taskId > 0L) dao.getById(taskId) else (activeLoopTask ?: _progressState.value.activeTask)
@@ -254,6 +299,7 @@ class CloneForegroundService : Service() {
         val jobToCancel = cloneJob
         cloneJob = null
         jobToCancel?.cancel()
+        releaseWakeLock()
 
         serviceScope.launch {
             withContext(NonCancellable) {
@@ -283,6 +329,7 @@ class CloneForegroundService : Service() {
         val jobToCancel = cloneJob
         cloneJob = null
         jobToCancel?.cancel()
+        releaseWakeLock()
 
         serviceScope.launch {
             withContext(NonCancellable) {
@@ -300,6 +347,7 @@ class CloneForegroundService : Service() {
     }
 
     private fun dismissCompletedTask() {
+        releaseWakeLock()
         serviceScope.launch {
             withContext(NonCancellable) {
                 val current = activeLoopTask ?: _progressState.value.activeTask
@@ -435,6 +483,8 @@ class CloneForegroundService : Service() {
                     forceImmediate = true,
                 )
             }
+        } finally {
+            releaseWakeLock()
         }
     }
 
@@ -555,6 +605,7 @@ class CloneForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releaseWakeLock()
         cloneJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

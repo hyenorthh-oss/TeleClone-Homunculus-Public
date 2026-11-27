@@ -171,4 +171,98 @@ class ProtectedContentReuploaderTest {
 
         assertEquals(listOf(101, 102), deletedFileIds)
     }
+
+    @Test
+    fun `extractFloodWaitSeconds parses standard and premium telegram flood wait messages`() {
+        val err1 = TdLibException(420, "FLOOD_WAIT_15")
+        assertEquals(15, err1.extractFloodWaitSeconds())
+
+        val err2 = TdLibException(420, "FLOOD_PREMIUM_WAIT_30")
+        assertEquals(30, err2.extractFloodWaitSeconds())
+
+        val err3 = TdLibException(420, "Too Many Requests: retry after 60")
+        assertEquals(60, err3.extractFloodWaitSeconds())
+
+        val err4 = TdLibException(420, "A wait of 45 seconds is required")
+        assertEquals(45, err4.extractFloodWaitSeconds())
+
+        val err5 = TdLibException(429, "Too Many Requests")
+        assertEquals(30, err5.extractFloodWaitSeconds())
+    }
+
+    @Test
+    fun `reuploadItems preserves both text and media handles when mixed in same batch`() = runTest {
+        val sentSingleContents = mutableListOf<TdApi.InputMessageContent>()
+        val deletedFiles = mutableListOf<Int>()
+
+        val transport = object : ProtectedReuploadTransport {
+            override suspend fun downloadFile(fileId: Int, timeoutMs: Long) =
+                DownloadedLocalMedia(fileId, "/cache/photo_$fileId.jpg")
+
+            override suspend fun deleteFile(fileId: Int) {
+                deletedFiles.add(fileId)
+            }
+
+            override suspend fun sendSingleMessage(
+                targetChatId: Long,
+                targetThreadId: Long,
+                targetIsForum: Boolean,
+                content: TdApi.InputMessageContent,
+            ): TdApi.Message {
+                sentSingleContents.add(content)
+                return TdApi.Message().apply {
+                    id = if (content is TdApi.InputMessageText) 1001L else 1002L
+                    sendingState = null
+                }
+            }
+
+            override suspend fun sendAlbumMessages(
+                targetChatId: Long,
+                targetThreadId: Long,
+                targetIsForum: Boolean,
+                contents: List<TdApi.InputMessageContent>,
+            ): List<TdApi.Message?> = emptyList()
+        }
+
+        val textMsg = TdApi.Message().apply {
+            id = 10L
+            content = TdApi.MessageText().apply {
+                text = TdApi.FormattedText("Mensagem de aviso", emptyArray())
+            }
+        }
+        val photoMsg = TdApi.Message().apply {
+            id = 20L
+            content = TdApi.MessagePhoto().apply {
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(TdApi.PhotoSize().apply {
+                        width = 400
+                        height = 300
+                        photo = TdApi.File().apply { id = 505 }
+                    })
+                }
+                caption = TdApi.FormattedText("Legenda foto", emptyArray())
+            }
+        }
+
+        val items = listOf(
+            CloneableMessage(10L, 0L, true, CloneMessageType.TEXT, textMsg),
+            CloneableMessage(20L, 0L, true, CloneMessageType.PHOTO, photoMsg),
+        )
+
+        val handles = ProtectedContentReuploader.reuploadItems(
+            targetChatId = 300L,
+            targetThreadId = 0L,
+            targetIsForum = false,
+            items = items,
+            settings = CloneSettings(),
+            transport = transport,
+        )
+
+        assertEquals(2, handles.size)
+        assertEquals(10L, handles[0].sourceMessageId)
+        assertEquals(1001L, handles[0].targetMessageId)
+        assertEquals(20L, handles[1].sourceMessageId)
+        assertEquals(1002L, handles[1].targetMessageId)
+        assertEquals(listOf(505), deletedFiles)
+    }
 }

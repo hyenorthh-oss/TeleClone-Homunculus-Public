@@ -56,11 +56,21 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-homunculus
-          name: TeleClone Homunculus v1.0
+          tag_name: v6.0-homunculus
+          name: TeleClone Homunculus v6.0 (Versão V6)
           make_latest: true
           files: TeleClone-Homunculus.apk
           body: |
-            ## TeleClone Homunculus Edition v1.0
+            ## TeleClone Homunculus Edition v6.0 (V6)
 
-            Clonador nativo de canais e grupos do Telegram (**Kotlin + Jetpack Compose 60fps + TDLib**), instalação lado a lado (`com.teleclone.app.homunculus`).
+            Versão oficial de produção do **TeleClone Homunculus Edition** — clonador nativo de canais, fóruns e grupos do Telegram (**Kotlin + Jetpack Compose + TDLib MTProto**), compilado para execução autônoma lado a lado (`com.teleclone.app.homunculus`).
+
+            ### 🚀 Destaques da Versão V6
+            - **Dupla Identidade Visual Homunculus:** Alternância fluida entre as edições *Homunculus Dark* (fundo preto `#050505` nativo AMOLED) e *Homunculus Lilás* (`#EEE4F5`), com selos alquímicos, arte vetorial e animações de chama branca.
+            - **Backdrop Mangá Dinâmico:** Fundo ilustrado sutil em escala de cinza com transição suave (crossfade a cada 14s) sem interferir no conteúdo ou causar lentidão.
+            - **Modo Lote (Batch Mode):** Disparo em blocos ajustáveis com proteção anti-ban por *jitter* configurável, preservação estrita de álbuns (`mediaAlbumId`) e leitura antecipada assíncrona (*Prefetch IO*).
+            - **Suporte Completo a Tópicos de Fórum:** Mapeamento automático de canais e supergrupos fórum (`MessageTopicForum`), replicando hierarquia de tópicos no destino.
+            - **Reenvio de Conteúdo Protegido:** Fallback resiliente com buffer assíncrono para canais com restrição de encaminhamento (`CHAT_FORWARDS_RESTRICTED`).
+            - **Indexador com Códigos Curtos (#abc123):** Geração de marcadores de auditoria e fixação automática de índice consolidado no canal de destino.
+            - **Segundo Plano Resiliente com WakeLock:** `CloneForegroundService` otimizado para Android 14 (API 34) com `PARTIAL_WAKE_LOCK` persistente e notificação com ações rápidas de pausa e retomada.
+            - **Relatórios de Auditoria:** Exportação direta de relatórios detalhados de execução em formato `.txt` na pasta de Downloads do dispositivo.

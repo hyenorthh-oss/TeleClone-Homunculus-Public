@@ -195,8 +195,9 @@ object ProtectedContentReuploader {
 
         // Media single or album (2..10): always delete downloaded TDLib cache files in finally!
         val downloadedFileIds = mutableListOf<Int>()
+        val dispatchedHandles = mutableListOf<DispatchedItemHandle>()
         try {
-            val prepared = mutableListOf<Pair<Long, TdApi.InputMessageContent>>()
+            val preparedMedia = mutableListOf<Pair<Long, TdApi.InputMessageContent>>()
             for (item in items) {
                 val raw = item.payload
                 if (raw.content is TdApi.MessageText) {
@@ -206,9 +207,7 @@ object ProtectedContentReuploader {
                         targetIsForum = targetIsForum,
                         content = buildTextContent((raw.content as TdApi.MessageText).text, settings),
                     )
-                    if (items.size == 1) {
-                        return listOf(toDispatchedHandle(item.id, sentText))
-                    }
+                    dispatchedHandles.add(toDispatchedHandle(item.id, sentText))
                     continue
                 }
 
@@ -221,35 +220,39 @@ object ProtectedContentReuploader {
                 val inputContent = buildMediaInputContent(raw, downloaded.localPath, settings)
                     ?: throw IllegalStateException("Tipo de mídia não suportado no reenvio protegido")
 
-                prepared.add(item.id to inputContent)
+                preparedMedia.add(item.id to inputContent)
             }
 
-            if (prepared.isEmpty()) return emptyList()
-
-            return if (prepared.size == 1) {
-                val (sourceId, content) = prepared[0]
-                val sent = transport.sendSingleMessage(targetChatId, targetThreadId, targetIsForum, content)
-                listOf(toDispatchedHandle(sourceId, sent))
-            } else {
-                val albumResults = transport.sendAlbumMessages(
-                    targetChatId = targetChatId,
-                    targetThreadId = targetThreadId,
-                    targetIsForum = targetIsForum,
-                    contents = prepared.map { it.second },
-                )
-                prepared.mapIndexed { idx, (sourceId, _) ->
-                    val sentMsg = albumResults.getOrNull(idx)
-                    if (sentMsg == null) {
-                        DispatchedItemHandle(
-                            sourceMessageId = sourceId,
-                            targetMessageId = 0L,
-                            sendingState = DispatchedSendingState.Failed(500, "Item nulo em SendMessageAlbum"),
-                        )
-                    } else {
-                        toDispatchedHandle(sourceId, sentMsg)
+            if (preparedMedia.isNotEmpty()) {
+                if (preparedMedia.size == 1) {
+                    val (sourceId, content) = preparedMedia[0]
+                    val sent = transport.sendSingleMessage(targetChatId, targetThreadId, targetIsForum, content)
+                    dispatchedHandles.add(toDispatchedHandle(sourceId, sent))
+                } else {
+                    val albumResults = transport.sendAlbumMessages(
+                        targetChatId = targetChatId,
+                        targetThreadId = targetThreadId,
+                        targetIsForum = targetIsForum,
+                        contents = preparedMedia.map { it.second },
+                    )
+                    preparedMedia.forEachIndexed { idx, (sourceId, _) ->
+                        val sentMsg = albumResults.getOrNull(idx)
+                        if (sentMsg == null) {
+                            dispatchedHandles.add(
+                                DispatchedItemHandle(
+                                    sourceMessageId = sourceId,
+                                    targetMessageId = 0L,
+                                    sendingState = DispatchedSendingState.Failed(500, "Item nulo em SendMessageAlbum"),
+                                )
+                            )
+                        } else {
+                            dispatchedHandles.add(toDispatchedHandle(sourceId, sentMsg))
+                        }
                     }
                 }
             }
+
+            return dispatchedHandles
         } finally {
             for (fileId in downloadedFileIds) {
                 runCatching { transport.deleteFile(fileId) }

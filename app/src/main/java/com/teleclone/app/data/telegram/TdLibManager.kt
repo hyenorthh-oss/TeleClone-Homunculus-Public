@@ -36,11 +36,8 @@ class TdLibException(
 ) : Exception("TDLib error $code: $message") {
 
     fun extractFloodWaitSeconds(): Int? {
-        val floodRegex = Regex("""FLOOD_WAIT_(\d+)""", RegexOption.IGNORE_CASE)
+        val floodRegex = Regex("""(?:FLOOD_WAIT_|FLOOD_PREMIUM_WAIT_|retry after |wait of )(\d+)""", RegexOption.IGNORE_CASE)
         floodRegex.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
-
-        val retryAfterRegex = Regex("""retry after (\d+)""", RegexOption.IGNORE_CASE)
-        retryAfterRegex.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
 
         if (code == 429) return 30
         return null
@@ -103,6 +100,7 @@ object TdLibManager {
                     sendSucceededEvents.clear()
                 }
                 sendSucceededEvents[update.oldMessageId] = update.message
+                sendSucceededEvents[update.message.id] = update.message
             }
             is TdApi.UpdateMessageSendFailed -> {
                 if (sendFailedEvents.size > MAX_EVENT_CACHE_SIZE) {
@@ -174,7 +172,7 @@ object TdLibManager {
             systemLanguageCode = Locale.getDefault().language.ifBlank { "pt" }
             deviceModel = Build.MODEL ?: "Android"
             systemVersion = Build.VERSION.RELEASE ?: "14"
-            applicationVersion = "1.0.0-homunculus"
+            applicationVersion = "6.0.0-homunculus"
         }
         try {
             sendQueryWithTimeout(params)
@@ -393,33 +391,39 @@ object TdLibManager {
     }
 
     private suspend fun downloadAvatarFile(fileId: Int): File {
-        val existing = sendQueryWithTimeout(TdApi.GetFile(fileId))
-        val completedFile = if (existing.local.isDownloadingCompleted &&
+        return downloadMediaFile(fileId = fileId, priority = 16, timeoutMs = 25_000L)
+    }
+
+    suspend fun downloadMediaFile(fileId: Int, priority: Int = 32, timeoutMs: Long = 60_000L): File {
+        val existing = sendQueryWithTimeout(TdApi.GetFile(fileId), timeoutMs = 15_000L)
+        if (existing.local.isDownloadingCompleted &&
             existing.local.path.isNotBlank() &&
             File(existing.local.path).exists()
         ) {
-            existing
-        } else {
-            val waiter = CompletableDeferred<TdApi.File>()
-            fileDownloadWaiters[fileId] = waiter
-            try {
-                val triggered = sendQueryWithTimeout(TdApi.DownloadFile(fileId, 16, 0L, 0L, false))
-                if (triggered.local.isDownloadingCompleted &&
-                    triggered.local.path.isNotBlank() &&
-                    File(triggered.local.path).exists()
-                ) {
-                    fileDownloadWaiters.remove(fileId)
-                    triggered
-                } else {
-                    withTimeoutOrNull(25_000L) {
-                        waiter.await()
-                    } ?: throw TdLibTimeoutException("Timeout ao baixar avatar")
-                }
-            } finally {
-                fileDownloadWaiters.remove(fileId)
-            }
+            return File(existing.local.path)
         }
-        return File(completedFile.local.path)
+
+        val waiter = CompletableDeferred<TdApi.File>()
+        fileDownloadWaiters[fileId] = waiter
+        try {
+            val triggered = sendQueryWithTimeout(
+                TdApi.DownloadFile(fileId, priority, 0L, 0L, false),
+                timeoutMs = 15_000L,
+            )
+            if (triggered.local.isDownloadingCompleted &&
+                triggered.local.path.isNotBlank() &&
+                File(triggered.local.path).exists()
+            ) {
+                fileDownloadWaiters.remove(fileId)
+                return File(triggered.local.path)
+            }
+            val completedFile = withTimeoutOrNull(timeoutMs) {
+                waiter.await()
+            } ?: throw TdLibTimeoutException("Timeout (${timeoutMs / 1000}s) ao baixar arquivo $fileId")
+            return File(completedFile.local.path)
+        } finally {
+            fileDownloadWaiters.remove(fileId)
+        }
     }
 
     suspend fun getChatMessageCountEstimate(chatId: Long): Int {
@@ -493,15 +497,8 @@ object TdLibManager {
     fun createExecutionGateway(): CloneExecutionGateway<TdApi.Message> {
         val reuploadTransport = object : ProtectedReuploadTransport {
             override suspend fun downloadFile(fileId: Int, timeoutMs: Long): DownloadedLocalMedia {
-                val file = sendQueryWithTimeout(
-                    TdApi.DownloadFile(fileId, 32, 0L, 0L, true),
-                    timeoutMs = timeoutMs,
-                )
-                val path = file.local.path
-                if (!file.local.isDownloadingCompleted || path.isBlank()) {
-                    throw TdLibException(500, "Falha ao baixar arquivo $fileId para reenvio")
-                }
-                return DownloadedLocalMedia(fileId = file.id, localPath = path)
+                val localFile = downloadMediaFile(fileId = fileId, priority = 32, timeoutMs = timeoutMs)
+                return DownloadedLocalMedia(fileId = fileId, localPath = localFile.absolutePath)
             }
 
             override suspend fun deleteFile(fileId: Int) {

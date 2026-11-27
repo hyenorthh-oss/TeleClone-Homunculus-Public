@@ -487,7 +487,7 @@ fun ClonagemScreen(
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.onAccent,
-            fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.ExtraBold,
             )
         }
     }
@@ -778,8 +778,8 @@ private fun CompletedSummaryPanel(
                 Text(
                     text = "Concluído",
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.onAccent,
-            fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF050505),
+                    fontWeight = FontWeight.ExtraBold,
                 )
             }
         }
