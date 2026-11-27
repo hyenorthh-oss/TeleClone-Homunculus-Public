@@ -477,7 +477,7 @@ fun ClonagemScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp)
-                .heightIn(min = 50.dp),
+                .height(50.dp),
         ) {
             Text(
                 text = when {
