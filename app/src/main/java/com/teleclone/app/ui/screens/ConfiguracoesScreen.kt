@@ -320,6 +320,18 @@ fun ConfiguracoesScreen(
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = "TeleClone Homunculus • Versão 6.0 (V6)",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary.copy(alpha = 0.6f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+        )
     }
 }
 
