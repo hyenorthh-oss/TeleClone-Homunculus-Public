@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.teleclone.app.ui.homunculus.BottomAlchemicalStrip
 import com.teleclone.app.ui.homunculus.MangaBackdrop
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 
@@ -95,6 +96,7 @@ fun MainScaffold(viewModel: MainViewModel) {
                         .background(palette.surfaceCard.copy(alpha = 0.96f))
                         .navigationBarsPadding(),
                 ) {
+                    BottomAlchemicalStrip()
                     HorizontalDivider(thickness = 1.dp, color = palette.borderSubtle)
                     Row(
                         modifier = Modifier

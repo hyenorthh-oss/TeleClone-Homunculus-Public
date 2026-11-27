@@ -52,10 +52,12 @@ import com.teleclone.app.data.model.AuthState
 import com.teleclone.app.data.model.HomunculusBackdropMode
 import com.teleclone.app.data.model.HomunculusVariant
 import com.teleclone.app.ui.homunculus.AlchemicalCard
+import com.teleclone.app.ui.homunculus.BottomAlchemicalStrip
 import com.teleclone.app.ui.homunculus.HomunculusHeader
 import com.teleclone.app.ui.homunculus.HomunculusVariantTogglePill
 import com.teleclone.app.ui.homunculus.MangaBackdrop
 import com.teleclone.app.ui.homunculus.RainbowStatusBox
+import com.teleclone.app.ui.homunculus.TopWhiteFlame
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 
 @Composable
@@ -106,16 +108,22 @@ fun LoginScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
+            TopWhiteFlame(
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
             HomunculusVariantTogglePill(
                 variant = variant,
                 onToggle = onToggleVariant,
-                modifier = Modifier.align(Alignment.TopEnd),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 26.dp),
             )
 
             AlchemicalCard(
-                cornerRadius = 20.dp,
+                cornerRadius = 8.dp,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
@@ -124,7 +132,7 @@ fun LoginScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp),
+                        .padding(20.dp),
                 ) {
                     androidx.compose.foundation.layout.Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -132,7 +140,7 @@ fun LoginScreen(
                     ) {
                         HomunculusHeader(
                             compact = false,
-                            subtitleLabel = "TELECLONE EDITION",
+                            showGratitude = true,
                         )
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -383,6 +391,9 @@ fun LoginScreen(
                                 CircularProgressIndicator(color = palette.accentPrimary)
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        BottomAlchemicalStrip()
                     }
                 }
             }

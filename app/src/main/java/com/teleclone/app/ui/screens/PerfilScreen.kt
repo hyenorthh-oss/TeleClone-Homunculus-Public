@@ -50,6 +50,7 @@ import com.teleclone.app.ui.homunculus.HomunculusAssets
 import com.teleclone.app.ui.homunculus.HomunculusHeader
 import com.teleclone.app.ui.homunculus.HomunculusVariantTogglePill
 import com.teleclone.app.ui.homunculus.RainbowStatusBox
+import com.teleclone.app.ui.homunculus.TopWhiteFlame
 import com.teleclone.app.ui.homunculus.rememberHomunculusSealBitmap
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 
@@ -63,6 +64,8 @@ fun PerfilScreen(
 ) {
     val palette = LocalHomunculusPalette.current
     val simbolo = rememberHomunculusSealBitmap(HomunculusAssets.SELO_SIMBOLO)
+    val seloSemMoldura = rememberHomunculusSealBitmap(HomunculusAssets.SELO_SEM_MOLDURA)
+    val sealFilter = remember(palette.sealTint) { ColorFilter.tint(palette.sealTint) }
     val neonTint = remember(palette.statusNeonAccent) { ColorFilter.tint(palette.statusNeonAccent) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
@@ -71,11 +74,12 @@ fun PerfilScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        HomunculusHeader(compact = true, subtitleLabel = "PERFIL ALQUÍMICO")
+        TopWhiteFlame()
+        HomunculusHeader(compact = true, showGratitude = true)
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier
@@ -96,9 +100,9 @@ fun PerfilScreen(
             )
         }
 
-        // User Profile Card with 4 ornamental corner fillets
+        // User Profile Card with geometric Canvas corners
         AlchemicalCard(
-            cornerRadius = 18.dp,
+            cornerRadius = 8.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -228,7 +232,21 @@ fun PerfilScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        seloSemMoldura?.let { bmp ->
+            androidx.compose.foundation.Image(
+                bitmap = bmp,
+                contentDescription = "Selo Homunculus",
+                colorFilter = sealFilter,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .padding(horizontal = 24.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
 
         OutlinedButton(
             onClick = { showLogoutDialog = true },

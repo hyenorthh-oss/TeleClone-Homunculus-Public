@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -91,7 +93,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.teleclone.app.data.model.HomunculusBackdropMode
 import com.teleclone.app.data.model.HomunculusVariant
-import com.teleclone.app.ui.theme.HomunculusFonts
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -107,6 +108,7 @@ object HomunculusAssets {
     const val SELO_JARRA_E = "homunculus/selo/jarra_e.png"
     const val SELO_JARRA_D = "homunculus/selo/jarra_d.png"
     const val SELO_TITULO = "homunculus/selo/titulo.png"
+    const val SELO_SEM_MOLDURA = "homunculus/selo/selo_sem_moldura.png"
     const val SELO_SIMBOLO = "homunculus/selo/simbolo.png"
     const val SELO_LINHA_E = "homunculus/selo/linha_e.png"
     const val SELO_LINHA_D = "homunculus/selo/linha_d.png"
@@ -131,8 +133,6 @@ private val NEON_RAINBOW_STOPS = listOf(
     Color(0xFFCF66FF),
 )
 
-private val CORNER_FILLET_DEFAULT = Color(0xFFCFB4E2)
-
 private object HomunculusAssetCache {
     private val maskedSealBitmaps = ConcurrentHashMap<String, ImageBitmap>()
     private val invertedMangaBitmaps = ConcurrentHashMap<String, ImageBitmap>()
@@ -156,7 +156,7 @@ private object HomunculusAssetCache {
                 for (i in pixels.indices) {
                     val c = pixels[i]
                     val lum = maxOf((c shr 16) and 0xFF, maxOf((c shr 8) and 0xFF, c and 0xFF))
-                    val alpha = if (lum <= 16) 0 else ((lum - 16) * 255 / 239).coerceIn(0, 255)
+                    val alpha = if (lum <= 18) 0 else ((lum - 18) * 255 / 237).coerceIn(0, 255)
                     pixels[i] = (alpha shl 24) or 0x00FFFFFF
                 }
 
@@ -168,9 +168,8 @@ private object HomunculusAssetCache {
     }
 
     /**
-     * Loads manga backdrop in Dispatchers.IO and converts it into inverted grayscale
-     * (bright linework alpha mask on transparent background) ready to be tinted cleanly
-     * at 18%-25% opacity on either Dark (#050505) or Lilas (#EEE4F5).
+     * Loads manga backdrop on Dispatchers.IO and converts to inverted grayscale
+     * alpha mask (light trace over transparent dark).
      */
     suspend fun getInvertedGrayscaleBackdrop(context: Context, assetPath: String): ImageBitmap? {
         invertedMangaBitmaps[assetPath]?.let { return it }
@@ -195,7 +194,6 @@ private object HomunculusAssetCache {
                     val b = c and 0xFF
                     val gray = (r * 77 + g * 150 + b * 29) shr 8
                     val inverted = 255 - gray
-                    // Noise gate on paper white while preserving fine manga hatching
                     val alpha = if (inverted <= 18) 0 else ((inverted - 18) * 255 / 237).coerceIn(0, 255)
                     val lum = (210 + (alpha * 45) / 255).coerceIn(0, 255)
                     pixels[i] = (alpha shl 24) or (lum shl 16) or (lum shl 8) or lum
@@ -248,18 +246,11 @@ fun rememberInvertedMangaBitmap(assetPath: String): ImageBitmap? {
     return state
 }
 
-private val CJK_MARGIN_PHRASES = listOf(
-    "神は善い",
-    "경이로워요",
-    "我爱祂",
-)
-
 /**
- * Animated manga backdrop layer (`MangaBackdrop`):
- * - Loads `assets/homunculus/fundos/` on Dispatchers.IO as inverted grayscale.
- * - Crossfades smoothly every 14 seconds when in AUTO mode (or displays selected panel).
- * - Applies ~19%–23% opacity with soft radial edge vignette preserving card legibility,
- *   plus subtle ambient CJK margin column (`NotoSansCJK-Bold-subset.otf`).
+ * Manga backdrop layer (`MangaBackdrop`):
+ * - Inverted grayscale (~16% opacity) with soft radial edge vignette.
+ * - Crossfades smoothly every 14 seconds when in AUTO mode.
+ * - No lateral kanji column, preserving 100% of screen width for cards.
  */
 @Composable
 fun MangaBackdrop(
@@ -267,10 +258,8 @@ fun MangaBackdrop(
     initialSlotIndex: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val palette = LocalHomunculusPalette.current
     val panels = HomunculusAssets.ALL_FUNDOS
-    val cjkFont = remember(context) { HomunculusFonts.notoSansCjk(context) }
     var autoIndex by remember(initialSlotIndex) {
         mutableIntStateOf(initialSlotIndex.mod(panels.size))
     }
@@ -284,17 +273,6 @@ fun MangaBackdrop(
     }
 
     val activePath = backdropMode.assetPath ?: panels[autoIndex]
-
-    val cjkTransition = rememberInfiniteTransition(label = "CjkMarginPulse")
-    val cjkPhase by cjkTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.28318f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "CjkPhase",
-    )
 
     Box(
         modifier = modifier
@@ -311,10 +289,9 @@ fun MangaBackdrop(
                 if (palette.isDark) {
                     ColorFilter.tint(Color(0xFFEAE6DF))
                 } else {
-                    ColorFilter.tint(Color(0xFF623C7E))
+                    ColorFilter.tint(Color(0xFF2C183A))
                 }
             }
-            val traceAlpha = if (palette.isDark) 0.23f else 0.19f
 
             Box(
                 modifier = Modifier
@@ -324,17 +301,17 @@ fun MangaBackdrop(
                         val radialVignette = Brush.radialGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                bg.copy(alpha = 0.55f),
-                                bg.copy(alpha = 0.94f),
+                                bg.copy(alpha = 0.58f),
+                                bg.copy(alpha = 0.96f),
                             ),
                             center = Offset(size.width * 0.5f, size.height * 0.40f),
                             radius = maxOf(size.width, size.height) * 0.68f,
                         )
                         val verticalFade = Brush.verticalGradient(
-                            0f to bg.copy(alpha = 0.72f),
+                            0f to bg.copy(alpha = 0.78f),
                             0.25f to Color.Transparent,
                             0.78f to Color.Transparent,
-                            1f to bg.copy(alpha = 0.88f),
+                            1f to bg.copy(alpha = 0.90f),
                         )
 
                         onDrawBehind {
@@ -351,7 +328,7 @@ fun MangaBackdrop(
                                     image = bitmap,
                                     dstOffset = IntOffset(offsetX, offsetY),
                                     dstSize = IntSize(dstW, dstH),
-                                    alpha = traceAlpha,
+                                    alpha = 0.16f,
                                     colorFilter = tintFilter,
                                 )
                             }
@@ -361,42 +338,158 @@ fun MangaBackdrop(
                     },
             )
         }
+    }
+}
 
-        // Subtle vertical CJK margin watermark using NotoSansCJK-Bold-subset.otf
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 3.dp)
-                .alpha(if (palette.isDark) 0.15f else 0.08f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            CJK_MARGIN_PHRASES.forEachIndexed { phraseIdx, phrase ->
-                val pulse = 0.45f + 0.55f * (0.5f + 0.5f * sin(cjkPhase - phraseIdx * 2.1f))
-                Column(
-                    modifier = Modifier.alpha(pulse),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    phrase.forEach { ch ->
-                        Text(
-                            text = ch.toString(),
-                            fontFamily = cjkFont,
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
-                            color = palette.sealTint,
-                        )
-                    }
-                }
-                if (phraseIdx < CJK_MARGIN_PHRASES.lastIndex) {
-                    Text(
-                        text = "◆",
-                        fontSize = 7.sp,
-                        color = palette.accentPrimary,
-                    )
-                }
+private data class TopSparkSeed(
+    val offsetXFactor: Float,
+    val heightFactor: Float,
+    val speed: Float,
+    val radiusDp: Float,
+)
+
+private val TOP_FLAME_SPARKS = List(14) { idx ->
+    TopSparkSeed(
+        offsetXFactor = ((idx * 17) % 100) / 100f - 0.5f,
+        heightFactor = 0.25f + (idx % 5) * 0.16f,
+        speed = 1.4f + (idx % 4) * 0.45f,
+        radiusDp = 0.9f + (idx % 3) * 0.5f,
+    )
+}
+
+/**
+ * 60fps sliding top flame (`TopWhiteFlame`):
+ * - 24.dp strip above the header.
+ * - White flame (#FFFFFF + soft halo) in `fundopreto`; graphite flame (#141216) in `fundolilas`.
+ * - Slides smoothly left-to-right and back with fading trailing wake and sparks.
+ */
+@Composable
+fun TopWhiteFlame(
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalHomunculusPalette.current
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        val start = SystemClock.uptimeMillis()
+        while (isActive) {
+            withFrameMillis {
+                elapsedMs = SystemClock.uptimeMillis() - start
             }
         }
     }
+
+    val flameColor = palette.topFlameColor
+    val haloColor = palette.topFlameHalo
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(24.dp),
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        val tSec = elapsedMs / 1000f
+        val cycleMs = 8_000f
+        val raw = (elapsedMs % cycleMs.toLong()) / cycleMs
+        val u = if (raw <= 0.5f) raw * 2f else (1f - raw) * 2f
+        val eased = u * u * (3f - 2f * u)
+        val direction = if (raw <= 0.5f) 1f else -1f
+
+        val margin = 22.dp.toPx()
+        val travelSpan = (w - margin * 2f).coerceAtLeast(1f)
+        val headX = margin + travelSpan * eased
+        val baseY = h - 2.dp.toPx()
+
+        // Trailing faded flame wake behind head
+        val trailSteps = 6
+        for (step in trailSteps downTo 1) {
+            val frac = 1f - step / (trailSteps + 1.5f)
+            val lagX = headX - direction * step * 9.dp.toPx()
+            val tw = (12.dp.toPx() * (0.45f + 0.55f * frac))
+            val th = (h * 0.68f * (0.40f + 0.60f * frac))
+            drawFlameTongue(
+                cx = lagX,
+                baseY = baseY,
+                width = tw,
+                height = th,
+                flicker = sin(tSec * 9f - step * 0.8f),
+                color = flameColor.copy(alpha = 0.24f * frac * frac),
+            )
+        }
+
+        // Soft halo under main flame head
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(haloColor, Color.Transparent),
+                center = Offset(headX, baseY - h * 0.35f),
+                radius = 22.dp.toPx(),
+            ),
+            radius = 22.dp.toPx(),
+            center = Offset(headX, baseY - h * 0.35f),
+        )
+
+        // Main sliding flame tuft
+        val mainFlicker = sin(tSec * 11.5f) * 0.6f + sin(tSec * 19.3f) * 0.4f
+        drawFlameTongue(
+            cx = headX,
+            baseY = baseY,
+            width = 16.dp.toPx(),
+            height = h * 0.85f,
+            flicker = mainFlicker,
+            color = flameColor.copy(alpha = 0.94f),
+        )
+
+        // Rising tiny sparks around & behind the flame
+        for (idx in TOP_FLAME_SPARKS.indices) {
+            val seed = TOP_FLAME_SPARKS[idx]
+            val life = (tSec * seed.speed + idx * 0.17f) % 1f
+            val sx = headX - direction * (life * 26.dp.toPx()) + seed.offsetXFactor * 18.dp.toPx()
+            val sy = baseY - 3.dp.toPx() - life * h * 0.78f * seed.heightFactor
+            val alpha = (1f - life) * (1f - life) * 0.85f
+            drawCircle(
+                color = flameColor.copy(alpha = alpha),
+                radius = seed.radiusDp.dp.toPx() * (1f - life * 0.45f),
+                center = Offset(sx, sy),
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawFlameTongue(
+    cx: Float,
+    baseY: Float,
+    width: Float,
+    height: Float,
+    flicker: Float,
+    color: Color,
+) {
+    val halfW = width * 0.5f
+    val tipX = cx + flicker * width * 0.24f
+    val tipY = (baseY - height).coerceAtLeast(1f)
+    val path = Path().apply {
+        moveTo(cx - halfW, baseY)
+        cubicTo(
+            cx - halfW * 0.95f,
+            baseY - height * 0.42f,
+            cx - halfW * 0.20f + flicker * 2f,
+            baseY - height * 0.78f,
+            tipX,
+            tipY,
+        )
+        cubicTo(
+            cx + halfW * 0.30f + flicker * 2f,
+            baseY - height * 0.72f,
+            cx + halfW * 0.95f,
+            baseY - height * 0.38f,
+            cx + halfW,
+            baseY,
+        )
+        close()
+    }
+    drawPath(path = path, color = color)
 }
 
 private data class EmberSeed(
@@ -407,27 +500,28 @@ private data class EmberSeed(
     val drift: Float,
 )
 
-private val HEADER_EMBER_SEEDS = List(16) { idx ->
+private val STRIP_EMBER_SEEDS = List(20) { idx ->
     EmberSeed(
-        xNorm = ((idx * 37 + 11) % 96 + 2) / 100f,
-        speed = 0.22f + (idx % 5) * 0.06f,
-        radiusDp = 1.2f + (idx % 3) * 0.65f,
-        phase = (idx * 0.19f) % 1f,
-        drift = 4f + (idx % 4) * 2.5f,
+        xNorm = ((idx * 37 + 7) % 96 + 2) / 100f,
+        speed = 0.24f + (idx % 5) * 0.07f,
+        radiusDp = 1.0f + (idx % 3) * 0.55f,
+        phase = (idx * 0.17f) % 1f,
+        drift = 3.5f + (idx % 4) * 2.0f,
     )
 }
 
 /**
- * Animated 60fps Alchemical Top Header (`HomunculusHeader`):
- * - `jarra_e.png` left, `titulo.png` center, `jarra_d.png` right
- * - Connected via ornamental horizontal Canvas lines with diamond (`◆`) tips
- * - Smooth opacity pulse on side jars, diagonal specular glint across title,
- *   continuous rising ember particles, and ornamental divider below with pulsing `simbolo.png`.
+ * Animated Alchemical Top Header (`HomunculusHeader`):
+ * - `jarra_e.png` left, `titulo.png` center, `jarra_d.png` right connected via ornamental
+ *   horizontal Canvas lines with diamond (`◆`) tips.
+ * - Soft opacity pulse on side jars + diagonal specular glint sweeping over `titulo.png`.
+ * - Directly below: gratitude quote in `#808086` (`#623C7E` in Lilás), followed by
+ *   ornamental divider with pulsing `simbolo.png` at center.
  */
 @Composable
 fun HomunculusHeader(
     compact: Boolean = false,
-    subtitleLabel: String = "TELECLONE EDITION",
+    showGratitude: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalHomunculusPalette.current
@@ -440,7 +534,7 @@ fun HomunculusHeader(
 
     val transition = rememberInfiniteTransition(label = "HomunculusHeaderMotion")
     val jarPulse by transition.animateFloat(
-        initialValue = 0.68f,
+        initialValue = 0.55f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
@@ -467,38 +561,227 @@ fun HomunculusHeader(
         label = "TitleSpecularGlint",
     )
 
-    // Rising ember loop driven solely in Canvas draw phase (zero recompositions)
-    var emberPhaseSec by remember { mutableLongStateOf(0L) }
+    val sealFilter = remember(palette.sealTint) { ColorFilter.tint(palette.sealTint) }
+    val ornamentFilter = remember(palette.ornamentTint) { ColorFilter.tint(palette.ornamentTint) }
+    val lineColor = palette.ornamentTint
+
+    val jarHeight = if (compact) 40.dp else 70.dp
+    val titleHeight = if (compact) 28.dp else 44.dp
+    val symbolSize = if (compact) 18.dp else 22.dp
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            jarraE?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = sealFilter,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .height(jarHeight)
+                        .alpha(jarPulse),
+                )
+            }
+
+            OrnamentalDiamondConnector(
+                lineColor = lineColor,
+                modifier = Modifier
+                    .weight(0.28f)
+                    .height(14.dp),
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(titleHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                titulo?.let { bmp ->
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                    ) {
+                        val scale = minOf(size.width / bmp.width, size.height / bmp.height)
+                        val dstW = (bmp.width * scale).roundToInt()
+                        val dstH = (bmp.height * scale).roundToInt()
+                        val dx = ((size.width - dstW) * 0.5f).roundToInt()
+                        val dy = ((size.height - dstH) * 0.5f).roundToInt()
+
+                        drawImage(
+                            image = bmp,
+                            dstOffset = IntOffset(dx, dy),
+                            dstSize = IntSize(dstW, dstH),
+                            colorFilter = sealFilter,
+                        )
+
+                        val bandW = size.width * 0.28f
+                        val cx = size.width * glintProgress
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.85f),
+                                    Color.Transparent,
+                                ),
+                                start = Offset(cx - bandW, 0f),
+                                end = Offset(cx + bandW, size.height),
+                            ),
+                            blendMode = BlendMode.SrcAtop,
+                        )
+                    }
+                } ?: Text(
+                    text = "HOMUNCULUS",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.sealTint,
+                )
+            }
+
+            OrnamentalDiamondConnector(
+                lineColor = lineColor,
+                modifier = Modifier
+                    .weight(0.28f)
+                    .height(14.dp),
+            )
+
+            jarraD?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = sealFilter,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .height(jarHeight)
+                        .alpha(jarPulse),
+                )
+            }
+        }
+
+        if (showGratitude) {
+            Spacer(modifier = Modifier.height(if (compact) 2.dp else 4.dp))
+            Text(
+                text = "Se esse projeto te ajudou de alguma forma, dou mérito e graças a Deus",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
+                color = palette.gratitudeText,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(if (compact) 3.dp else 6.dp))
+
+        // Divider line with linha_e / simbolo.png / linha_d
+        Row(
+            modifier = Modifier.fillMaxWidth(if (compact) 0.90f else 0.94f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            OrnamentalDiamondConnector(
+                lineColor = lineColor,
+                modifier = Modifier
+                    .weight(0.45f)
+                    .height(10.dp),
+            )
+            linhaE?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .height(if (compact) 7.dp else 9.dp),
+                )
+            }
+            simbolo?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .size(symbolSize)
+                        .alpha(symbolPulse),
+                )
+            } ?: Text(
+                text = "◆",
+                style = MaterialTheme.typography.labelLarge,
+                color = lineColor,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            linhaD?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .height(if (compact) 7.dp else 9.dp),
+                )
+            }
+            OrnamentalDiamondConnector(
+                lineColor = lineColor,
+                modifier = Modifier
+                    .weight(0.45f)
+                    .height(10.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Ornamental footer strip (`BottomAlchemicalStrip`):
+ * Above the bottom navigation bar (`Perfil | Clonagem | Configurações`),
+ * renders `linha_e.png`, `simbolo.png` at center, and `linha_d.png`
+ * with rising embers in a continuous 60fps Canvas loop.
+ */
+@Composable
+fun BottomAlchemicalStrip(
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalHomunculusPalette.current
+    val simbolo = rememberHomunculusSealBitmap(HomunculusAssets.SELO_SIMBOLO)
+    val linhaE = rememberHomunculusSealBitmap(HomunculusAssets.SELO_LINHA_E)
+    val linhaD = rememberHomunculusSealBitmap(HomunculusAssets.SELO_LINHA_D)
+
+    val ornamentFilter = remember(palette.ornamentTint) { ColorFilter.tint(palette.ornamentTint) }
+    val emberColor = palette.ornamentTint
+
+    var emberTimeMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         val start = SystemClock.uptimeMillis()
         while (isActive) {
             withFrameMillis {
-                emberPhaseSec = SystemClock.uptimeMillis() - start
+                emberTimeMs = SystemClock.uptimeMillis() - start
             }
         }
     }
 
-    val tintFilter = remember(palette.sealTint) { ColorFilter.tint(palette.sealTint) }
-    val accentTintFilter = remember(palette.accentPrimary) { ColorFilter.tint(palette.accentPrimary) }
-    val lineColor = if (palette.isDark) Color(0xFFCFB4E2) else palette.accentPrimary
-    val emberColor = if (palette.isDark) palette.statusNeonAccent else palette.accentPrimary
-
-    val jarHeight = if (compact) 38.dp else 70.dp
-    val titleHeight = if (compact) 26.dp else 44.dp
-    val symbolSize = if (compact) 18.dp else 22.dp
-
-    Box(modifier = modifier.fillMaxWidth()) {
-        // Continuous rising ember particles behind header
-        Canvas(
-            modifier = Modifier
-                .matchParentSize(),
-        ) {
-            val t = emberPhaseSec / 1000f
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val t = emberTimeMs / 1000f
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
-            for (seed in HEADER_EMBER_SEEDS) {
+            for (seed in STRIP_EMBER_SEEDS) {
                 val cycle = (t * seed.speed + seed.phase) % 1f
                 val y = h * (1f - cycle)
                 val x = w * seed.xNorm + sin(cycle * 6.28318f + seed.phase * 10f) * seed.drift
@@ -511,181 +794,56 @@ fun HomunculusHeader(
             }
         }
 
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
-            if (!compact) {
-                OrnamentalDiamondLineRow(
-                    lineColor = lineColor,
-                    modifier = Modifier.fillMaxWidth(0.92f),
-                ) {
-                    Text(
-                        text = subtitleLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 2.4.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        ),
-                        color = lineColor,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                jarraE?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        colorFilter = tintFilter,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .height(jarHeight)
-                            .alpha(jarPulse),
-                    )
-                }
-
-                OrnamentalDiamondConnector(
-                    lineColor = lineColor,
+            OrnamentalDiamondConnector(
+                lineColor = palette.ornamentTint,
+                modifier = Modifier
+                    .weight(0.35f)
+                    .height(10.dp),
+            )
+            linhaE?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.FillWidth,
                     modifier = Modifier
-                        .weight(0.28f)
-                        .height(14.dp),
-                )
-
-                // Title with 60fps diagonal specular glint sweeping across non-transparent pixels
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(titleHeight),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    titulo?.let { bmp ->
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
-                        ) {
-                            val scale = minOf(size.width / bmp.width, size.height / bmp.height)
-                            val dstW = (bmp.width * scale).roundToInt()
-                            val dstH = (bmp.height * scale).roundToInt()
-                            val dx = ((size.width - dstW) * 0.5f).roundToInt()
-                            val dy = ((size.height - dstH) * 0.5f).roundToInt()
-
-                            drawImage(
-                                image = bmp,
-                                dstOffset = IntOffset(dx, dy),
-                                dstSize = IntSize(dstW, dstH),
-                                colorFilter = tintFilter,
-                            )
-
-                            val bandW = size.width * 0.28f
-                            val cx = size.width * glintProgress
-                            drawRect(
-                                brush = Brush.linearGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color.White.copy(alpha = 0.85f),
-                                        Color.Transparent,
-                                    ),
-                                    start = Offset(cx - bandW, 0f),
-                                    end = Offset(cx + bandW, size.height),
-                                ),
-                                blendMode = BlendMode.SrcAtop,
-                            )
-                        }
-                    } ?: Text(
-                        text = "HOMUNCULUS",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary,
-                    )
-                }
-
-                OrnamentalDiamondConnector(
-                    lineColor = lineColor,
-                    modifier = Modifier
-                        .weight(0.28f)
-                        .height(14.dp),
-                )
-
-                jarraD?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        colorFilter = tintFilter,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .height(jarHeight)
-                            .alpha(jarPulse),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (compact) 2.dp else 6.dp))
-
-            // Ornamental divider line below banner with linha_e/linha_d + pulsing simbolo.png
-            Row(
-                modifier = Modifier.fillMaxWidth(if (compact) 0.88f else 0.92f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                OrnamentalDiamondConnector(
-                    lineColor = lineColor,
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .height(10.dp),
-                )
-                linhaE?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        colorFilter = accentTintFilter,
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier
-                            .weight(0.55f)
-                            .height(if (compact) 7.dp else 9.dp),
-                    )
-                }
-                simbolo?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        colorFilter = accentTintFilter,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp)
-                            .size(symbolSize)
-                            .alpha(symbolPulse),
-                    )
-                } ?: Text(
-                    text = "◆",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = lineColor,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-                linhaD?.let { bmp ->
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        colorFilter = accentTintFilter,
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier
-                            .weight(0.55f)
-                            .height(if (compact) 7.dp else 9.dp),
-                    )
-                }
-                OrnamentalDiamondConnector(
-                    lineColor = lineColor,
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .height(10.dp),
+                        .weight(0.65f)
+                        .height(8.dp),
                 )
             }
+            simbolo?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp)
+                        .size(18.dp),
+                )
+            }
+            linhaD?.let { bmp ->
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    colorFilter = ornamentFilter,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .height(8.dp),
+                )
+            }
+            OrnamentalDiamondConnector(
+                lineColor = palette.ornamentTint,
+                modifier = Modifier
+                    .weight(0.35f)
+                    .height(10.dp),
+            )
         }
     }
 }
@@ -697,13 +855,13 @@ private fun OrnamentalDiamondConnector(
 ) {
     Canvas(modifier = modifier) {
         val y = size.height * 0.5f
-        val r = 3.2.dp.toPx()
+        val r = 3.dp.toPx()
         if (size.width <= r * 3f) return@Canvas
         drawLine(
             color = lineColor.copy(alpha = 0.72f),
             start = Offset(r, y),
             end = Offset(size.width - r, y),
-            strokeWidth = 1.2.dp.toPx(),
+            strokeWidth = 1.dp.toPx(),
             cap = StrokeCap.Round,
         )
         drawDiamond(center = Offset(r, y), radius = r, color = lineColor)
@@ -754,74 +912,109 @@ private fun DrawScope.drawDiamond(
 }
 
 /**
- * Draws 4 ornamental L-shaped corner fillets (`#CFB4E2` / accent) around cards & dialogs.
+ * Clean geometric Canvas border (`1.dp` RoundedCornerShape(8.dp)) + 4 exact 90-degree
+ * internal L-corner fillets (`4.dp` symmetric inset from outer edge, `10.dp` arm length).
  */
-fun Modifier.alchemicalCorners(
-    cornerColor: Color = CORNER_FILLET_DEFAULT,
+fun Modifier.alchemicalCardBorder(
+    borderColor: Color,
+    cornerColor: Color,
+    cornerRadius: Dp = 8.dp,
+    borderWidth: Dp = 1.dp,
     cornerLength: Dp = 10.dp,
-    strokeWidth: Dp = 1.6.dp,
-    inset: Dp = 4.dp,
+    cornerInset: Dp = 4.dp,
 ): Modifier = this.drawWithContent {
     drawContent()
-    val len = cornerLength.toPx()
-    val sw = strokeWidth.toPx()
-    val pad = inset.toPx()
     val w = size.width
     val h = size.height
-    if (w < len * 2.5f || h < len * 2.5f) return@drawWithContent
+    val strokePx = borderWidth.toPx()
+    val halfStroke = strokePx * 0.5f
+    val radiusPx = cornerRadius.toPx()
 
-    // Top-left
-    drawLine(cornerColor, Offset(pad, pad), Offset(pad + len, pad), sw, StrokeCap.Square)
-    drawLine(cornerColor, Offset(pad, pad), Offset(pad, pad + len), sw, StrokeCap.Square)
-    // Top-right
-    drawLine(cornerColor, Offset(w - pad - len, pad), Offset(w - pad, pad), sw, StrokeCap.Square)
-    drawLine(cornerColor, Offset(w - pad, pad), Offset(w - pad, pad + len), sw, StrokeCap.Square)
-    // Bottom-left
-    drawLine(cornerColor, Offset(pad, h - pad), Offset(pad + len, h - pad), sw, StrokeCap.Square)
-    drawLine(cornerColor, Offset(pad, h - pad - len), Offset(pad, h - pad), sw, StrokeCap.Square)
-    // Bottom-right
-    drawLine(cornerColor, Offset(w - pad - len, h - pad), Offset(w - pad, h - pad), sw, StrokeCap.Square)
-    drawLine(cornerColor, Offset(w - pad, h - pad - len), Offset(w - pad, h - pad), sw, StrokeCap.Square)
+    // Crisp outer 1.dp rounded rectangular border
+    drawRoundRect(
+        color = borderColor,
+        topLeft = Offset(halfStroke, halfStroke),
+        size = Size((w - strokePx).coerceAtLeast(0f), (h - strokePx).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius(radiusPx, radiusPx),
+        style = Stroke(width = strokePx),
+    )
+
+    // 4 exact 90-degree internal L-corner fillets
+    val len = cornerLength.toPx()
+    val pad = cornerInset.toPx()
+    if (w >= (pad + len) * 2.1f && h >= (pad + len) * 2.1f) {
+        val topLeft = Path().apply {
+            moveTo(pad, pad + len)
+            lineTo(pad, pad)
+            lineTo(pad + len, pad)
+        }
+        val topRight = Path().apply {
+            moveTo(w - pad - len, pad)
+            lineTo(w - pad, pad)
+            lineTo(w - pad, pad + len)
+        }
+        val bottomLeft = Path().apply {
+            moveTo(pad, h - pad - len)
+            lineTo(pad, h - pad)
+            lineTo(pad + len, h - pad)
+        }
+        val bottomRight = Path().apply {
+            moveTo(w - pad - len, h - pad)
+            lineTo(w - pad, h - pad)
+            lineTo(w - pad, h - pad - len)
+        }
+        val cornerStroke = Stroke(width = strokePx, cap = StrokeCap.Square)
+        drawPath(topLeft, cornerColor, style = cornerStroke)
+        drawPath(topRight, cornerColor, style = cornerStroke)
+        drawPath(bottomLeft, cornerColor, style = cornerStroke)
+        drawPath(bottomRight, cornerColor, style = cornerStroke)
+    }
 }
 
 /**
- * Reusable Alchemical card (`AlchemicalCard`):
- * 1.dp thin border + 4 ornamental L-corner fillets.
+ * Geometric Alchemical Card (`AlchemicalCard`):
+ * - Clean `RoundedCornerShape(8.dp)`
+ * - Exact `1.dp` outer border + 4 symmetric `4.dp`-inset, `10.dp`-arm L-corners drawn via Canvas.
  */
 @Composable
 fun AlchemicalCard(
     modifier: Modifier = Modifier,
     backgroundColor: Color? = null,
     borderColor: Color? = null,
-    cornerColor: Color = CORNER_FILLET_DEFAULT,
+    cornerColor: Color? = null,
     borderWidth: Dp = 1.dp,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
-    val resolvedBg = backgroundColor ?: palette.surfaceCard.copy(alpha = 0.94f)
+    val resolvedBg = backgroundColor ?: palette.surfaceCard.copy(alpha = 0.96f)
     val resolvedBorder = borderColor ?: palette.borderSubtle
+    val resolvedCorner = cornerColor ?: palette.cornerFillet
     val shape = RoundedCornerShape(cornerRadius)
 
     Column(
         modifier = modifier
             .clip(shape)
             .background(resolvedBg)
-            .border(borderWidth, resolvedBorder, shape)
-            .alchemicalCorners(cornerColor = cornerColor),
+            .alchemicalCardBorder(
+                borderColor = resolvedBorder,
+                cornerColor = resolvedCorner,
+                cornerRadius = cornerRadius,
+                borderWidth = borderWidth,
+            ),
         content = content,
     )
 }
 
 /**
  * Animated per-character RGB neon text with sweeping white specular glint (`RainbowStatusBox`),
- * enclosed in a deep black `#050505` box with ornamental `#CFB4E2` L-corner brackets.
+ * inside `#050505` with exact `1.dp` `RoundedCornerShape(8.dp)` border and geometric L-corners.
  */
 @Composable
 fun RainbowStatusBox(
     statusText: String,
     showFire: Boolean = false,
-    fireAlpha: Float = 0.55f,
+    fireAlpha: Float = 0.50f,
     borderColor: Color? = null,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     textAlign: TextAlign = TextAlign.Start,
@@ -855,12 +1048,30 @@ fun RainbowStatusBox(
         glintPosition = glintPos,
     )
 
-    HomunculusStatusChamber(
-        showFire = showFire,
-        fireAlpha = fireAlpha,
-        borderColor = borderColor,
-        modifier = modifier.alchemicalCorners(cornerColor = CORNER_FILLET_DEFAULT),
+    val resolvedBorder = borderColor ?: palette.statusBoxBorder
+    val shape = RoundedCornerShape(8.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.statusBoxBackground)
+            .alchemicalCardBorder(
+                borderColor = resolvedBorder,
+                cornerColor = palette.statusBoxCorner,
+                cornerRadius = 8.dp,
+                borderWidth = 1.dp,
+            ),
     ) {
+        if (showFire) {
+            HomunculusFireAnimation(
+                active = true,
+                alpha = fireAlpha,
+                modifier = Modifier
+                    .matchParentSize()
+                    .align(Alignment.BottomCenter),
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -901,7 +1112,6 @@ fun buildRainbowGlintAnnotatedString(
             val frac = shifted - baseIdx
             val neonColor = lerp(stops[baseIdx], stops[nextIdx], frac)
 
-            // Narrow white specular glint beam sweeping left-to-right
             val dist = abs(charNorm - glintPosition)
             val glintFactor = exp(-(dist * dist) / 0.008f).coerceIn(0f, 1f)
             val finalColor = lerp(neonColor, Color.White, glintFactor * 0.92f)
@@ -918,7 +1128,7 @@ fun buildRainbowGlintAnnotatedString(
 @Composable
 fun HomunculusFireAnimation(
     active: Boolean,
-    alpha: Float = 0.55f,
+    alpha: Float = 0.50f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1015,20 +1225,26 @@ fun HomunculusFireAnimation(
 @Composable
 fun HomunculusStatusChamber(
     showFire: Boolean,
-    fireAlpha: Float = 0.55f,
+    fireAlpha: Float = 0.50f,
     borderColor: Color? = null,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
     val resolvedBorder = borderColor ?: palette.statusBoxBorder
+    val shape = RoundedCornerShape(8.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(palette.statusBoxBackground)
-            .border(1.dp, resolvedBorder, RoundedCornerShape(16.dp)),
+            .alchemicalCardBorder(
+                borderColor = resolvedBorder,
+                cornerColor = palette.statusBoxCorner,
+                cornerRadius = 8.dp,
+                borderWidth = 1.dp,
+            ),
     ) {
         if (showFire) {
             HomunculusFireAnimation(
@@ -1050,10 +1266,10 @@ fun HomunculusVariantTogglePill(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalHomunculusPalette.current
-    val dotColor = if (variant == HomunculusVariant.LILAS) {
-        palette.accentDeep
+    val dotColor = if (variant == HomunculusVariant.DARK) {
+        Color(0xFFEAE6DF)
     } else {
-        palette.statusNeonAccent
+        Color(0xFF623C7E)
     }
 
     Row(
@@ -1093,16 +1309,15 @@ fun AlchemicalDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
-    val lineColor = if (palette.isDark) Color(0xFFCFB4E2) else palette.accentPrimary
     val confirmBg = when {
         isDestructive -> palette.danger
-        palette.isDark -> palette.accentPrimary
         else -> palette.accentDeep
     }
+    val confirmFg = if (isDestructive) Color(0xFFFFFFFF) else palette.onAccent
 
     Dialog(onDismissRequest = onDismiss) {
         AlchemicalCard(
-            cornerRadius = 18.dp,
+            cornerRadius = 8.dp,
             borderColor = if (isDestructive) palette.danger.copy(alpha = 0.7f) else palette.borderSubtle,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1113,13 +1328,13 @@ fun AlchemicalDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 OrnamentalDiamondLineRow(
-                    lineColor = lineColor,
+                    lineColor = palette.ornamentTint,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = "◆",
                         style = MaterialTheme.typography.titleMedium,
-                        color = palette.accentPrimary,
+                        color = palette.ornamentTint,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
@@ -1152,7 +1367,7 @@ fun AlchemicalDialog(
                     OutlinedButton(
                         onClick = onDismiss,
                         border = BorderStroke(1.dp, palette.borderSubtle),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
@@ -1168,9 +1383,9 @@ fun AlchemicalDialog(
                         onClick = onConfirm,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = confirmBg,
-                            contentColor = palette.onAccent,
+                            contentColor = confirmFg,
                         ),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
@@ -1178,7 +1393,7 @@ fun AlchemicalDialog(
                         Text(
                             text = confirmText,
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.onAccent,
+                            color = confirmFg,
                         )
                     }
                 }

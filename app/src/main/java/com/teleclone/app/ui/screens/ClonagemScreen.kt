@@ -91,7 +91,8 @@ import com.teleclone.app.ui.homunculus.AlchemicalCard
 import com.teleclone.app.ui.homunculus.HomunculusHeader
 import com.teleclone.app.ui.homunculus.HomunculusVariantTogglePill
 import com.teleclone.app.ui.homunculus.RainbowStatusBox
-import com.teleclone.app.ui.homunculus.alchemicalCorners
+import com.teleclone.app.ui.homunculus.TopWhiteFlame
+import com.teleclone.app.ui.homunculus.alchemicalCardBorder
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 import java.util.Locale
 
@@ -179,16 +180,19 @@ fun ClonagemScreen(
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
+        TopWhiteFlame()
+
         // Animated Alchemical Header + Quick Variant Pill + Refresh
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             HomunculusHeader(
                 compact = true,
+                showGratitude = true,
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -451,8 +455,9 @@ fun ClonagemScreen(
             validation = batchValidation,
         )
 
-        val ctaColor = if (palette.isDark) palette.accentPrimary else palette.accentDeep
+        val ctaColor = palette.accentDeep
 
+        // Solid clean CTA button with zero overlapping corner fillets
         Button(
             onClick = {
                 val src = selectedSource
@@ -468,11 +473,11 @@ fun ClonagemScreen(
                 contentColor = palette.onAccent,
                 disabledContentColor = palette.textSecondary,
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp)
-                .height(52.dp),
+                .padding(vertical = 8.dp)
+                .height(50.dp),
         ) {
             Text(
                 text = when {
@@ -845,7 +850,7 @@ private fun SelectedChatsConfirmationCard(
         Spacer(modifier = Modifier.height(10.dp))
     }
     AlchemicalCard(
-        cornerRadius = 12.dp,
+        cornerRadius = 8.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1376,16 +1381,20 @@ private fun ModeSelectorCard(
     onClick: () -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
-    val bgColor = if (isActive) palette.accentContainer else palette.surfaceCard.copy(alpha = 0.94f)
+    val bgColor = if (isActive) palette.accentContainer else palette.surfaceCard.copy(alpha = 0.96f)
     val borderColor = if (isActive) palette.accentPrimary else palette.borderSubtle
-    val borderWidth = if (isActive) 1.5.dp else 1.dp
+    val shape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
             .background(bgColor)
-            .border(borderWidth, borderColor, RoundedCornerShape(14.dp))
-            .alchemicalCorners(cornerLength = 8.dp)
+            .alchemicalCardBorder(
+                borderColor = borderColor,
+                cornerColor = palette.cornerFillet,
+                cornerRadius = 8.dp,
+                borderWidth = 1.dp,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1449,15 +1458,21 @@ private fun VisualChatRow(
     onClick: () -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
-    val bgColor = if (isSelected) palette.accentContainer else palette.surfaceCard.copy(alpha = 0.94f)
+    val bgColor = if (isSelected) palette.accentContainer else palette.surfaceCard.copy(alpha = 0.96f)
     val borderColor = if (isSelected) palette.accentPrimary else palette.borderSubtle
+    val shape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shape)
             .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .alchemicalCardBorder(
+                borderColor = borderColor,
+                cornerColor = palette.cornerFillet,
+                cornerRadius = 8.dp,
+                borderWidth = 1.dp,
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

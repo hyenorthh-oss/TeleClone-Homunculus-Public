@@ -54,6 +54,7 @@ import com.teleclone.app.data.model.HomunculusBackdropMode
 import com.teleclone.app.data.model.HomunculusVariant
 import com.teleclone.app.ui.homunculus.AlchemicalCard
 import com.teleclone.app.ui.homunculus.HomunculusHeader
+import com.teleclone.app.ui.homunculus.TopWhiteFlame
 import com.teleclone.app.ui.theme.DarkHomunculusPalette
 import com.teleclone.app.ui.theme.LilasHomunculusPalette
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
@@ -84,10 +85,11 @@ fun ConfiguracoesScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        HomunculusHeader(compact = true, subtitleLabel = "CONFIGURAÇÕES")
+        TopWhiteFlame()
+        HomunculusHeader(compact = true, showGratitude = true)
 
         Text(
             text = "Configurações",
@@ -118,7 +120,7 @@ fun ConfiguracoesScreen(
                     subtitle = "Fundo Preto (#050505 • Padrão)",
                     baseColor = DarkHomunculusPalette.background,
                     accentColor = DarkHomunculusPalette.accentPrimary,
-                    badgeColor = DarkHomunculusPalette.accentDeep,
+                    badgeColor = DarkHomunculusPalette.borderSubtle,
                     selected = appearance.variant == HomunculusVariant.DARK,
                     onClick = { onSelectVariant(HomunculusVariant.DARK) },
                 )

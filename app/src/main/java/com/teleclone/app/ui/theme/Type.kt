@@ -12,9 +12,6 @@ object HomunculusFonts {
     @Volatile
     private var cachedInterExtraBold: FontFamily? = null
 
-    @Volatile
-    private var cachedNotoCjk: FontFamily? = null
-
     fun interExtraBold(context: Context): FontFamily {
         cachedInterExtraBold?.let { return it }
         return synchronized(this) {
@@ -27,21 +24,6 @@ object HomunculusFonts {
                     )
                 )
             }.getOrElse { FontFamily.SansSerif }.also { cachedInterExtraBold = it }
-        }
-    }
-
-    fun notoSansCjk(context: Context): FontFamily {
-        cachedNotoCjk?.let { return it }
-        return synchronized(this) {
-            cachedNotoCjk ?: runCatching {
-                FontFamily(
-                    Font(
-                        path = "homunculus/fonts/NotoSansCJK-Bold-subset.otf",
-                        assetManager = context.applicationContext.assets,
-                        weight = FontWeight.Bold,
-                    )
-                )
-            }.getOrElse { FontFamily.SansSerif }.also { cachedNotoCjk = it }
         }
     }
 }
