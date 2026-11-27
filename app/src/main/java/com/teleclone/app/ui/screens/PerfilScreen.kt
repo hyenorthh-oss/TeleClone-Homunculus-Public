@@ -30,7 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +45,7 @@ import coil.compose.AsyncImage
 import com.teleclone.app.data.model.HomunculusVariant
 import com.teleclone.app.data.model.UserProfile
 import com.teleclone.app.ui.homunculus.AlchemicalCard
+import com.teleclone.app.ui.homunculus.AlchemicalDialog
 import com.teleclone.app.ui.homunculus.HomunculusAssets
 import com.teleclone.app.ui.homunculus.HomunculusHeader
 import com.teleclone.app.ui.homunculus.HomunculusVariantTogglePill
@@ -60,6 +64,7 @@ fun PerfilScreen(
     val palette = LocalHomunculusPalette.current
     val simbolo = rememberHomunculusSealBitmap(HomunculusAssets.SELO_SIMBOLO)
     val neonTint = remember(palette.statusNeonAccent) { ColorFilter.tint(palette.statusNeonAccent) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -226,7 +231,7 @@ fun PerfilScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         OutlinedButton(
-            onClick = onLogout,
+            onClick = { showLogoutDialog = true },
             border = BorderStroke(1.dp, palette.danger),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
@@ -246,5 +251,19 @@ fun PerfilScreen(
                 color = palette.danger,
             )
         }
+    }
+
+    if (showLogoutDialog) {
+        AlchemicalDialog(
+            title = "Encerrar Sessão?",
+            message = "Sua sessão MTProto será desconectada deste aparelho. Você precisará autenticar novamente para clonar.",
+            confirmText = "Sair",
+            isDestructive = true,
+            onConfirm = {
+                showLogoutDialog = false
+                onLogout()
+            },
+            onDismiss = { showLogoutDialog = false },
+        )
     }
 }

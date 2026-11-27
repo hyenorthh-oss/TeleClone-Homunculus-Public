@@ -11,7 +11,7 @@ import com.teleclone.app.data.model.HomunculusVariant
 
 @Composable
 fun TeleCloneTheme(
-    variant: HomunculusVariant = HomunculusVariant.LILAS,
+    variant: HomunculusVariant = HomunculusVariant.DARK,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current

@@ -14,13 +14,13 @@ import org.junit.Test
 class HomunculusThemeTest {
 
     @Test
-    fun `default homunculus appearance uses Lilas variant and Auto backdrop`() {
+    fun `default homunculus appearance uses Dark fundopreto variant and Auto backdrop`() {
         val appearance = HomunculusAppearance()
-        assertEquals(HomunculusVariant.LILAS, appearance.variant)
+        assertEquals(HomunculusVariant.DARK, appearance.variant)
         assertEquals(HomunculusBackdropMode.AUTO, appearance.backdropMode)
-        assertEquals(HomunculusVariant.LILAS, HomunculusVariant.fromStorageKey(null))
-        assertEquals(HomunculusVariant.LILAS, HomunculusVariant.fromStorageKey("UNKNOWN"))
-        assertEquals(HomunculusVariant.DARK, HomunculusVariant.fromStorageKey("DARK"))
+        assertEquals(HomunculusVariant.DARK, HomunculusVariant.fromStorageKey(null))
+        assertEquals(HomunculusVariant.DARK, HomunculusVariant.fromStorageKey("UNKNOWN"))
+        assertEquals(HomunculusVariant.LILAS, HomunculusVariant.fromStorageKey("LILAS"))
     }
 
     @Test

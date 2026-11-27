@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,7 +37,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -84,8 +88,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.teleclone.app.data.model.HomunculusBackdropMode
 import com.teleclone.app.data.model.HomunculusVariant
+import com.teleclone.app.ui.theme.HomunculusFonts
 import com.teleclone.app.ui.theme.LocalHomunculusPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -242,11 +248,18 @@ fun rememberInvertedMangaBitmap(assetPath: String): ImageBitmap? {
     return state
 }
 
+private val CJK_MARGIN_PHRASES = listOf(
+    "神は善い",
+    "경이로워요",
+    "我爱祂",
+)
+
 /**
  * Animated manga backdrop layer (`MangaBackdrop`):
  * - Loads `assets/homunculus/fundos/` on Dispatchers.IO as inverted grayscale.
  * - Crossfades smoothly every 14 seconds when in AUTO mode (or displays selected panel).
- * - Applies ~21% opacity with soft radial edge vignette preserving card legibility.
+ * - Applies ~19%–23% opacity with soft radial edge vignette preserving card legibility,
+ *   plus subtle ambient CJK margin column (`NotoSansCJK-Bold-subset.otf`).
  */
 @Composable
 fun MangaBackdrop(
@@ -254,8 +267,10 @@ fun MangaBackdrop(
     initialSlotIndex: Int = 0,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val palette = LocalHomunculusPalette.current
     val panels = HomunculusAssets.ALL_FUNDOS
+    val cjkFont = remember(context) { HomunculusFonts.notoSansCjk(context) }
     var autoIndex by remember(initialSlotIndex) {
         mutableIntStateOf(initialSlotIndex.mod(panels.size))
     }
@@ -269,6 +284,17 @@ fun MangaBackdrop(
     }
 
     val activePath = backdropMode.assetPath ?: panels[autoIndex]
+
+    val cjkTransition = rememberInfiniteTransition(label = "CjkMarginPulse")
+    val cjkPhase by cjkTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.28318f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5_400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "CjkPhase",
+    )
 
     Box(
         modifier = modifier
@@ -288,7 +314,7 @@ fun MangaBackdrop(
                     ColorFilter.tint(Color(0xFF623C7E))
                 }
             }
-            val traceAlpha = if (palette.isDark) 0.22f else 0.19f
+            val traceAlpha = if (palette.isDark) 0.23f else 0.19f
 
             Box(
                 modifier = Modifier
@@ -335,6 +361,41 @@ fun MangaBackdrop(
                     },
             )
         }
+
+        // Subtle vertical CJK margin watermark using NotoSansCJK-Bold-subset.otf
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 3.dp)
+                .alpha(if (palette.isDark) 0.15f else 0.08f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            CJK_MARGIN_PHRASES.forEachIndexed { phraseIdx, phrase ->
+                val pulse = 0.45f + 0.55f * (0.5f + 0.5f * sin(cjkPhase - phraseIdx * 2.1f))
+                Column(
+                    modifier = Modifier.alpha(pulse),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    phrase.forEach { ch ->
+                        Text(
+                            text = ch.toString(),
+                            fontFamily = cjkFont,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            color = palette.sealTint,
+                        )
+                    }
+                }
+                if (phraseIdx < CJK_MARGIN_PHRASES.lastIndex) {
+                    Text(
+                        text = "◆",
+                        fontSize = 7.sp,
+                        color = palette.accentPrimary,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -374,6 +435,8 @@ fun HomunculusHeader(
     val jarraD = rememberHomunculusSealBitmap(HomunculusAssets.SELO_JARRA_D)
     val titulo = rememberHomunculusSealBitmap(HomunculusAssets.SELO_TITULO)
     val simbolo = rememberHomunculusSealBitmap(HomunculusAssets.SELO_SIMBOLO)
+    val linhaE = rememberHomunculusSealBitmap(HomunculusAssets.SELO_LINHA_E)
+    val linhaD = rememberHomunculusSealBitmap(HomunculusAssets.SELO_LINHA_D)
 
     val transition = rememberInfiniteTransition(label = "HomunculusHeaderMotion")
     val jarPulse by transition.animateFloat(
@@ -565,11 +628,29 @@ fun HomunculusHeader(
 
             Spacer(modifier = Modifier.height(if (compact) 2.dp else 6.dp))
 
-            // Ornamental divider line below banner with pulsing simbolo.png at center
-            OrnamentalDiamondLineRow(
-                lineColor = lineColor,
-                modifier = Modifier.fillMaxWidth(if (compact) 0.86f else 0.90f),
+            // Ornamental divider line below banner with linha_e/linha_d + pulsing simbolo.png
+            Row(
+                modifier = Modifier.fillMaxWidth(if (compact) 0.88f else 0.92f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
+                OrnamentalDiamondConnector(
+                    lineColor = lineColor,
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .height(10.dp),
+                )
+                linhaE?.let { bmp ->
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        colorFilter = accentTintFilter,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .height(if (compact) 7.dp else 9.dp),
+                    )
+                }
                 simbolo?.let { bmp ->
                     Image(
                         bitmap = bmp,
@@ -586,6 +667,23 @@ fun HomunculusHeader(
                     style = MaterialTheme.typography.labelLarge,
                     color = lineColor,
                     modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                linhaD?.let { bmp ->
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        colorFilter = accentTintFilter,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .height(if (compact) 7.dp else 9.dp),
+                    )
+                }
+                OrnamentalDiamondConnector(
+                    lineColor = lineColor,
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .height(10.dp),
                 )
             }
         }
@@ -981,5 +1079,110 @@ fun HomunculusVariantTogglePill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+fun AlchemicalDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    cancelText: String = "Cancelar",
+    isDestructive: Boolean = false,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalHomunculusPalette.current
+    val lineColor = if (palette.isDark) Color(0xFFCFB4E2) else palette.accentPrimary
+    val confirmBg = when {
+        isDestructive -> palette.danger
+        palette.isDark -> palette.accentPrimary
+        else -> palette.accentDeep
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        AlchemicalCard(
+            cornerRadius = 18.dp,
+            borderColor = if (isDestructive) palette.danger.copy(alpha = 0.7f) else palette.borderSubtle,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                OrnamentalDiamondLineRow(
+                    lineColor = lineColor,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "◆",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.accentPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text(
+                            text = cancelText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.textPrimary,
+                        )
+                    }
+
+                    Button(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = confirmBg,
+                            contentColor = palette.onAccent,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Text(
+                            text = confirmText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.onAccent,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

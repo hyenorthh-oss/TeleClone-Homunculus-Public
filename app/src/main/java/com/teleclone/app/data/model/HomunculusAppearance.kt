@@ -7,22 +7,22 @@ enum class HomunculusVariant(
     val displayName: String,
     val shortLabel: String,
 ) {
-    LILAS(
-        storageKey = "LILAS",
-        displayName = "Homunculus Lilás (Padrão)",
-        shortLabel = "Lilás",
-    ),
     DARK(
         storageKey = "DARK",
-        displayName = "Homunculus Dark",
-        shortLabel = "Dark",
+        displayName = "Homunculus Dark (Padrão)",
+        shortLabel = "Preto",
+    ),
+    LILAS(
+        storageKey = "LILAS",
+        displayName = "Homunculus Lilás",
+        shortLabel = "Lilás",
     );
 
-    fun toggled(): HomunculusVariant = if (this == LILAS) DARK else LILAS
+    fun toggled(): HomunculusVariant = if (this == DARK) LILAS else DARK
 
     companion object {
         fun fromStorageKey(key: String?): HomunculusVariant =
-            entries.firstOrNull { it.storageKey == key } ?: LILAS
+            entries.firstOrNull { it.storageKey == key } ?: DARK
     }
 }
 
@@ -47,6 +47,6 @@ enum class HomunculusBackdropMode(
 
 @Immutable
 data class HomunculusAppearance(
-    val variant: HomunculusVariant = HomunculusVariant.LILAS,
+    val variant: HomunculusVariant = HomunculusVariant.DARK,
     val backdropMode: HomunculusBackdropMode = HomunculusBackdropMode.AUTO,
 )

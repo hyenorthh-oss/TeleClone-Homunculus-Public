@@ -53,7 +53,7 @@ val LilasHomunculusPalette = HomunculusPalette(
     accentDeep = Color(0xFF2E193D),
     accentContainer = Color(0xFFDFC9EE),
     onAccent = Color(0xFFFAF5FE),
-    sealTint = Color(0xFF2C183A),
+    sealTint = Color(0xFF140A1E),
     statusBoxBackground = Color(0xFF050505),
     statusBoxSurface = Color(0xFF141418),
     statusBoxBorder = Color(0xFF9B6BC2),
@@ -101,7 +101,7 @@ val DarkHomunculusPalette = HomunculusPalette(
     danger = Color(0xFFE53935),
 )
 
-val LocalHomunculusPalette = staticCompositionLocalOf { LilasHomunculusPalette }
+val LocalHomunculusPalette = staticCompositionLocalOf { DarkHomunculusPalette }
 
 fun paletteFor(variant: HomunculusVariant): HomunculusPalette = when (variant) {
     HomunculusVariant.LILAS -> LilasHomunculusPalette

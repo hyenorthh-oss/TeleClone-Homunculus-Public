@@ -114,23 +114,23 @@ fun ConfiguracoesScreen(
             ) {
                 VariantOptionCard(
                     modifier = Modifier.weight(1f),
-                    title = "Homunculus Lilás",
-                    subtitle = "Padrão (#EEE4F5)",
-                    baseColor = LilasHomunculusPalette.background,
-                    accentColor = LilasHomunculusPalette.accentPrimary,
-                    badgeColor = LilasHomunculusPalette.statusBoxBackground,
-                    selected = appearance.variant == HomunculusVariant.LILAS,
-                    onClick = { onSelectVariant(HomunculusVariant.LILAS) },
-                )
-                VariantOptionCard(
-                    modifier = Modifier.weight(1f),
                     title = "Homunculus Dark",
-                    subtitle = "Fundo Preto (#050505)",
+                    subtitle = "Fundo Preto (#050505 • Padrão)",
                     baseColor = DarkHomunculusPalette.background,
                     accentColor = DarkHomunculusPalette.accentPrimary,
                     badgeColor = DarkHomunculusPalette.accentDeep,
                     selected = appearance.variant == HomunculusVariant.DARK,
                     onClick = { onSelectVariant(HomunculusVariant.DARK) },
+                )
+                VariantOptionCard(
+                    modifier = Modifier.weight(1f),
+                    title = "Homunculus Lilás",
+                    subtitle = "Fundo Lilás (#EEE4F5)",
+                    baseColor = LilasHomunculusPalette.background,
+                    accentColor = LilasHomunculusPalette.accentPrimary,
+                    badgeColor = LilasHomunculusPalette.statusBoxBackground,
+                    selected = appearance.variant == HomunculusVariant.LILAS,
+                    onClick = { onSelectVariant(HomunculusVariant.LILAS) },
                 )
             }
 
