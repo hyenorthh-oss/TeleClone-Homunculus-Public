@@ -31,9 +31,9 @@ class RateMeterTest {
         assertEquals(60L, snap.etaSeconds)
         assertEquals("01m 00s", RateMeter.formatEta(snap.etaSeconds))
 
-        // Slide past window: at 95_000ms, sample at 0ms & 15_000ms expired -> only 10 remain over 60s = 10 msg/min
-        now = 95_000L
-        val prunedSnap = meter.snapshot(remainingItems = 10, now = 95_000L)
+        // Slide past window: at 80_000ms (cutoff 20_000ms), samples at 0ms & 15_000ms expired -> only 10 at 30_000ms remain over 60s = 10 msg/min
+        now = 80_000L
+        val prunedSnap = meter.snapshot(remainingItems = 10, now = 80_000L)
         assertEquals(10.0, prunedSnap.messagesPerMinute, 0.01)
         assertEquals(60L, prunedSnap.etaSeconds)
     }
