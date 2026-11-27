@@ -1058,7 +1058,7 @@ private fun LazyListScope.batchChatListItems(
         else -> {
             items(
                 items = visibleChats,
-                key = { it.id },
+                key = { "batch_chat_${it.id}" },
                 contentType = { "chat_row" },
             ) { item ->
                 val isSelected = if (selectionMode == SelectionMode.SOURCE) {
