@@ -37,4 +37,13 @@ class RateMeterTest {
         assertEquals(10.0, prunedSnap.messagesPerMinute, 0.01)
         assertEquals(60L, prunedSnap.etaSeconds)
     }
+
+    @Test
+    fun `formatEta handles null, negative, seconds, minutes and hours formatting with US locale`() {
+        assertEquals("--", RateMeter.formatEta(null))
+        assertEquals("--", RateMeter.formatEta(-5L))
+        assertEquals("45s", RateMeter.formatEta(45L))
+        assertEquals("05m 12s", RateMeter.formatEta(312L))
+        assertEquals("2h 15m", RateMeter.formatEta(8100L))
+    }
 }

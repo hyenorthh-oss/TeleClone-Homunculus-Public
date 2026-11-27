@@ -265,4 +265,42 @@ class ProtectedContentReuploaderTest {
         assertEquals(1002L, handles[1].targetMessageId)
         assertEquals(listOf(505), deletedFiles)
     }
+
+    @Test
+    fun `buildTextContent never returns empty body when stripMentions leaves text blank`() {
+        val original = TdApi.FormattedText("@canal_origem https://t.me/teste", emptyArray())
+        val settings = CloneSettings(stripMentionsAndLinks = true, customSignature = "")
+        val content = ProtectedContentReuploader.buildTextContent(original, settings)
+
+        assertTrue(content.text.text.isNotBlank())
+        assertEquals("@canal_origem https://t.me/teste", content.text.text)
+    }
+
+    @Test
+    fun `buildMediaInputContent throws on non-existent local media file`() {
+        val photoMsg = TdApi.Message().apply {
+            id = 99L
+            content = TdApi.MessagePhoto().apply {
+                photo = TdApi.Photo().apply {
+                    sizes = arrayOf(TdApi.PhotoSize().apply {
+                        width = 100
+                        height = 100
+                        photo = TdApi.File().apply { id = 111 }
+                    })
+                }
+                caption = TdApi.FormattedText("", emptyArray())
+            }
+        }
+
+        try {
+            ProtectedContentReuploader.buildMediaInputContent(
+                msg = photoMsg,
+                localPath = "/caminho/inexistente/foto.jpg",
+                settings = CloneSettings(),
+            )
+            fail("Deveria ter lançado IllegalStateException para arquivo inexistente")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("inválido ou ausente") == true)
+        }
+    }
 }
