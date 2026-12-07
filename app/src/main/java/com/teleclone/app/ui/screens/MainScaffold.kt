@@ -70,6 +70,8 @@ fun MainScaffold(viewModel: MainViewModel) {
     val batchValidation by viewModel.batchValidation.collectAsState()
     val selectedSourceId by viewModel.selectedSourceId.collectAsState()
     val selectedTargetId by viewModel.selectedTargetId.collectAsState()
+    val topicSelectionState by viewModel.topicSelectionState.collectAsState()
+    val activeCheckpoint by viewModel.selectedPairCheckpoint.collectAsState()
     val reportExportMessage by viewModel.reportExportMessage.collectAsState()
 
     val tabs = remember {
@@ -173,33 +175,38 @@ fun MainScaffold(viewModel: MainViewModel) {
                         activeDbTask = activeDbTask,
                         selectedSourceId = selectedSourceId,
                         selectedTargetId = selectedTargetId,
+                        topicState = topicSelectionState,
+                        activeCheckpoint = activeCheckpoint,
                         batchConfig = batchModeConfig,
                         batchValidation = batchValidation,
                         generateCodeIndex = cloneSettings.generateCodeIndex,
                         reportExportMessage = reportExportMessage,
                         variant = appearance.variant,
-                        onToggleVariant = { viewModel.toggleHomunculusVariant() },
-                        onSelectSource = { viewModel.selectSourceChat(it) },
-                        onSelectTarget = { viewModel.selectTargetChat(it) },
-                        onToggleBatchMode = { viewModel.toggleBatchMode() },
-                        onBatchBlockSizeChange = { viewModel.updateBatchBlockSize(it) },
-                        onBatchJitterMinChange = { viewModel.updateBatchJitterMin(it) },
-                        onBatchJitterMaxChange = { viewModel.updateBatchJitterMax(it) },
-                        onBatchAutoPauseChange = { viewModel.updateBatchAutoPauseFloodWait(it) },
-                        onBatchVariableJitterChange = { viewModel.updateBatchVariableJitter(it) },
-                        onBatchPreserveAlbumChange = { viewModel.updateBatchPreserveAlbumIntegrity(it) },
-                        onBatchRiskAcceptedChange = { viewModel.updateBatchRiskAccepted(it) },
-                        onBatchPrefetchChange = { viewModel.updateBatchPrefetchEnabled(it) },
-                        onGenerateCodeIndexChange = { viewModel.updateGenerateCodeIndex(it) },
-                        onRefreshChats = { viewModel.refreshChats(forceRefresh = true) },
-                        onStartCloning = { context, source, target ->
-                            viewModel.startCloning(context, source, target)
-                        },
-                        onPauseCloning = { context -> viewModel.pauseCloning(context) },
-                        onResumeCloning = { context, taskId -> viewModel.resumeCloning(context, taskId) },
-                        onCancelCloning = { context -> viewModel.cancelCloning(context) },
-                        onAcknowledgeCompleted = { context -> viewModel.acknowledgeCompletedTask(context) },
-                        onSaveReport = { context, task -> viewModel.saveExecutionReport(context, task) },
+                        onToggleVariant = viewModel::toggleHomunculusVariant,
+                        onSelectSource = viewModel::selectSourceChat,
+                        onSelectTarget = viewModel::selectTargetChat,
+                        onSelectSourceTopic = viewModel::selectSourceTopic,
+                        onSelectTargetTopic = viewModel::selectTargetTopic,
+                        onRetrySourceTopics = viewModel::retryLoadSourceTopics,
+                        onRetryTargetTopics = viewModel::retryLoadTargetTopics,
+                        onClearCheckpoint = viewModel::clearSelectedCheckpoint,
+                        onToggleBatchMode = viewModel::toggleBatchMode,
+                        onBatchBlockSizeChange = viewModel::updateBatchBlockSize,
+                        onBatchJitterMinChange = viewModel::updateBatchJitterMin,
+                        onBatchJitterMaxChange = viewModel::updateBatchJitterMax,
+                        onBatchAutoPauseChange = viewModel::updateBatchAutoPauseFloodWait,
+                        onBatchVariableJitterChange = viewModel::updateBatchVariableJitter,
+                        onBatchPreserveAlbumChange = viewModel::updateBatchPreserveAlbumIntegrity,
+                        onBatchRiskAcceptedChange = viewModel::updateBatchRiskAccepted,
+                        onBatchPrefetchChange = viewModel::updateBatchPrefetchEnabled,
+                        onGenerateCodeIndexChange = viewModel::updateGenerateCodeIndex,
+                        onRefreshChats = remember(viewModel) { { viewModel.refreshChats(forceRefresh = true) } },
+                        onStartCloning = viewModel::startCloning,
+                        onPauseCloning = viewModel::pauseCloning,
+                        onResumeCloning = viewModel::resumeCloning,
+                        onCancelCloning = viewModel::cancelCloning,
+                        onAcknowledgeCompleted = viewModel::acknowledgeCompletedTask,
+                        onSaveReport = viewModel::saveExecutionReport,
                     )
                     2 -> ConfiguracoesScreen(
                         settings = cloneSettings,

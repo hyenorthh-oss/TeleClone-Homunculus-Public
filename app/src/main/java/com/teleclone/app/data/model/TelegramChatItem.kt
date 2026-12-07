@@ -10,4 +10,5 @@ data class TelegramChatItem(
     val avatarLocalPath: String?,
     val canSendMessages: Boolean,
     val isChannel: Boolean,
+    val isForum: Boolean = false,
 )

@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -62,8 +63,18 @@ object TdLibManager {
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
     private val fileDownloadWaiters = ConcurrentHashMap<Int, CompletableDeferred<TdApi.File>>()
-    private val sendSucceededEvents = ConcurrentHashMap<Long, TdApi.Message>()
-    private val sendFailedEvents = ConcurrentHashMap<Long, DispatchedSendingState.Failed>()
+    private val sendSucceededEvents: MutableMap<Long, TdApi.Message> = Collections.synchronizedMap(
+        object : LinkedHashMap<Long, TdApi.Message>(256, 0.75f, false) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TdApi.Message>?): Boolean =
+                size > MAX_EVENT_CACHE_SIZE
+        }
+    )
+    private val sendFailedEvents: MutableMap<Long, DispatchedSendingState.Failed> = Collections.synchronizedMap(
+        object : LinkedHashMap<Long, DispatchedSendingState.Failed>(256, 0.75f, false) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, DispatchedSendingState.Failed>?): Boolean =
+                size > MAX_EVENT_CACHE_SIZE
+        }
+    )
 
     val readGuard = ReadGuard()
 
@@ -96,16 +107,10 @@ object TdLibManager {
                 }
             }
             is TdApi.UpdateMessageSendSucceeded -> {
-                if (sendSucceededEvents.size > MAX_EVENT_CACHE_SIZE) {
-                    sendSucceededEvents.clear()
-                }
                 sendSucceededEvents[update.oldMessageId] = update.message
                 sendSucceededEvents[update.message.id] = update.message
             }
             is TdApi.UpdateMessageSendFailed -> {
-                if (sendFailedEvents.size > MAX_EVENT_CACHE_SIZE) {
-                    sendFailedEvents.clear()
-                }
                 val retryAfterSec = update.error?.message?.let { msg ->
                     TdLibException(update.error.code, msg).extractFloodWaitSeconds()
                 }
@@ -123,10 +128,15 @@ object TdLibManager {
             is TdApi.AuthorizationStateWaitTdlibParameters -> {
                 waitingTdlibParameters = true
                 scope.launch {
-                    val (apiId, apiHash) = settingsDataStore.getApiCredentials()
-                    if (apiId > 0 && apiHash.isNotBlank()) {
-                        sendTdlibParameters(apiId, apiHash)
-                    } else {
+                    try {
+                        val (apiId, apiHash) = settingsDataStore.getApiCredentials()
+                        if (apiId > 0 && apiHash.isNotBlank()) {
+                            sendTdlibParameters(apiId, apiHash)
+                        } else {
+                            _authState.value = AuthState.WaitApiCredentials
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to read API credentials", e)
                         _authState.value = AuthState.WaitApiCredentials
                     }
                 }
@@ -172,7 +182,7 @@ object TdLibManager {
             systemLanguageCode = Locale.getDefault().language.ifBlank { "pt" }
             deviceModel = Build.MODEL ?: "Android"
             systemVersion = Build.VERSION.RELEASE ?: "14"
-            applicationVersion = "6.0.0-homunculus"
+            applicationVersion = "7.0.0-homunculus"
         }
         try {
             sendQueryWithTimeout(params)
@@ -326,6 +336,7 @@ object TdLibManager {
         val chat = sendQueryWithTimeout(TdApi.GetChat(chatId))
         var memberCount = 0
         var isChannel = false
+        var isForum = false
         var canSend = false
 
         when (val type = chat.type) {
@@ -334,6 +345,7 @@ object TdLibManager {
                 val sg = runCatching { sendQueryWithTimeout(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
                 if (sg != null) {
                     memberCount = sg.memberCount
+                    isForum = sg.isForum
                     canSend = when (val status = sg.status) {
                         is TdApi.ChatMemberStatusCreator -> true
                         is TdApi.ChatMemberStatusAdministrator -> {
@@ -379,6 +391,7 @@ object TdLibManager {
             avatarLocalPath = avatarPath,
             canSendMessages = canSend,
             isChannel = isChannel,
+            isForum = isForum,
         )
     }
 
@@ -426,17 +439,65 @@ object TdLibManager {
         }
     }
 
-    suspend fun getChatMessageCountEstimate(chatId: Long): Int {
+    suspend fun getChatMessageCountEstimate(chatId: Long, topicId: Long = 0L): Int {
         return runCatching {
+            val topic = if (topicId > 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
             sendQueryWithTimeout(
                 TdApi.GetChatMessageCount(
                     chatId,
-                    null,
+                    topic,
                     TdApi.SearchMessagesFilterEmpty(),
                     false,
                 )
             ).count
         }.getOrDefault(0)
+    }
+
+    suspend fun loadForumTopics(chatId: Long, forceRefresh: Boolean = false): List<ForumTopicDescriptor> {
+        return readGuard.getOrLoadForumTopics(chatId, forceRefresh = forceRefresh) {
+            val topics = mutableListOf<ForumTopicDescriptor>()
+            var offsetDate = 0
+            var offsetMsgId = 0L
+            var offsetTopicId = 0
+            var pages = 0
+
+            while (pages < 50) {
+                pages++
+                val res = sendQueryWithTimeout(
+                    TdApi.GetForumTopics(chatId, "", offsetDate, offsetMsgId, offsetTopicId, 100)
+                )
+                val list = res.topics?.toList().orEmpty()
+                if (list.isEmpty()) break
+
+                for (ft in list) {
+                    val info = ft.info ?: continue
+                    topics.add(
+                        ForumTopicDescriptor(
+                            threadId = info.forumTopicId.toLong(),
+                            name = info.name.orEmpty(),
+                            iconColor = info.icon?.color ?: 0,
+                            iconCustomEmojiId = info.icon?.customEmojiId ?: 0L,
+                            isGeneral = info.isGeneral,
+                        )
+                    )
+                }
+
+                if (res.nextOffsetForumTopicId == 0 && res.nextOffsetDate == 0 && res.nextOffsetMessageId == 0L) {
+                    break
+                }
+                if (res.nextOffsetForumTopicId == offsetTopicId &&
+                    res.nextOffsetDate == offsetDate &&
+                    res.nextOffsetMessageId == offsetMsgId
+                ) {
+                    break
+                }
+                offsetDate = res.nextOffsetDate
+                offsetMsgId = res.nextOffsetMessageId
+                offsetTopicId = res.nextOffsetForumTopicId
+            }
+
+            topics.distinctBy { it.threadId }
+        }
     }
 
     fun extractThreadId(topicId: TdApi.MessageTopic?): Long = when (topicId) {
@@ -559,50 +620,7 @@ object TdLibManager {
             }
 
             override suspend fun listForumTopics(chatId: Long): List<ForumTopicDescriptor> {
-                return readGuard.getOrLoadForumTopics(chatId) {
-                    val topics = mutableListOf<ForumTopicDescriptor>()
-                    var offsetDate = 0
-                    var offsetMsgId = 0L
-                    var offsetTopicId = 0
-                    var pages = 0
-
-                    while (pages < 50) {
-                        pages++
-                        val res = sendQueryWithTimeout(
-                            TdApi.GetForumTopics(chatId, "", offsetDate, offsetMsgId, offsetTopicId, 100)
-                        )
-                        val list = res.topics?.toList().orEmpty()
-                        if (list.isEmpty()) break
-
-                        for (ft in list) {
-                            val info = ft.info ?: continue
-                            topics.add(
-                                ForumTopicDescriptor(
-                                    threadId = info.forumTopicId.toLong(),
-                                    name = info.name.orEmpty(),
-                                    iconColor = info.icon?.color ?: 0,
-                                    iconCustomEmojiId = info.icon?.customEmojiId ?: 0L,
-                                    isGeneral = info.isGeneral,
-                                )
-                            )
-                        }
-
-                        if (res.nextOffsetForumTopicId == 0 && res.nextOffsetDate == 0 && res.nextOffsetMessageId == 0L) {
-                            break
-                        }
-                        if (res.nextOffsetForumTopicId == offsetTopicId &&
-                            res.nextOffsetDate == offsetDate &&
-                            res.nextOffsetMessageId == offsetMsgId
-                        ) {
-                            break
-                        }
-                        offsetDate = res.nextOffsetDate
-                        offsetMsgId = res.nextOffsetMessageId
-                        offsetTopicId = res.nextOffsetForumTopicId
-                    }
-
-                    topics.distinctBy { it.threadId }
-                }
+                return loadForumTopics(chatId, forceRefresh = false)
             }
 
             override suspend fun createForumTopic(
@@ -621,6 +639,7 @@ object TdLibManager {
                         icon,
                     )
                 )
+                readGuard.invalidateTopicsCache(chatId)
                 return ForumTopicDescriptor(
                     threadId = created.forumTopicId.toLong(),
                     name = created.name.orEmpty(),
@@ -628,6 +647,10 @@ object TdLibManager {
                     iconCustomEmojiId = created.icon?.customEmojiId ?: 0L,
                     isGeneral = created.isGeneral,
                 )
+            }
+
+            override suspend fun getChatMessageCountEstimate(chatId: Long, topicId: Long): Int {
+                return this@TdLibManager.getChatMessageCountEstimate(chatId, topicId)
             }
 
             override suspend fun fetchHistoryPage(
@@ -641,6 +664,123 @@ object TdLibManager {
                     )
                 }
                 return res.messages?.filterNotNull().orEmpty().map { toCloneableMessage(it) }
+            }
+
+            override suspend fun fetchHistoryPageForward(
+                chatId: Long,
+                afterMessageId: Long,
+                limit: Int,
+            ): List<CloneableMessage<TdApi.Message>> {
+                val safeCount = limit.coerceIn(1, 99)
+                val queryLimit = (safeCount + 1).coerceAtMost(100)
+                val startAnchor = if (afterMessageId > 0L) {
+                    afterMessageId
+                } else {
+                    findOldestMessageAnchor(chatId = chatId, topicId = 0L)
+                }
+                if (afterMessageId == 0L && startAnchor == 0L) {
+                    return emptyList()
+                }
+                val fromId = if (afterMessageId > 0L) afterMessageId else startAnchor
+                val res = readGuard.executeRead {
+                    sendQueryWithTimeout(
+                        TdApi.GetChatHistory(chatId, fromId, -safeCount, queryLimit, false)
+                    )
+                }
+                return res.messages?.filterNotNull().orEmpty()
+                    .asSequence()
+                    .filter { it.id > afterMessageId }
+                    .sortedBy { it.id }
+                    .take(safeCount)
+                    .map { toCloneableMessage(it) }
+                    .toList()
+            }
+
+            override suspend fun fetchForumTopicHistoryPageForward(
+                chatId: Long,
+                topicId: Long,
+                afterMessageId: Long,
+                limit: Int,
+            ): List<CloneableMessage<TdApi.Message>> {
+                if (topicId <= 0L) {
+                    return fetchHistoryPageForward(chatId, afterMessageId, limit)
+                }
+                val safeCount = limit.coerceIn(1, 99)
+                val queryLimit = (safeCount + 1).coerceAtMost(100)
+                val startAnchor = if (afterMessageId > 0L) {
+                    afterMessageId
+                } else {
+                    findOldestMessageAnchor(chatId = chatId, topicId = topicId)
+                }
+                if (afterMessageId == 0L && startAnchor == 0L) {
+                    return emptyList()
+                }
+                val fromId = if (afterMessageId > 0L) afterMessageId else startAnchor
+                val res = readGuard.executeRead {
+                    sendQueryWithTimeout(
+                        TdApi.GetForumTopicHistory(chatId, topicId.toInt(), fromId, -safeCount, queryLimit)
+                    )
+                }
+                return res.messages?.filterNotNull().orEmpty()
+                    .asSequence()
+                    .filter { it.id > afterMessageId && extractThreadId(it.topicId) == topicId }
+                    .sortedBy { it.id }
+                    .take(safeCount)
+                    .map { toCloneableMessage(it) }
+                    .toList()
+            }
+
+            private suspend fun findOldestMessageAnchor(chatId: Long, topicId: Long): Long {
+                // Fast check from ID=1 forward first (works when TDLib already knows start of chat/topic)
+                val fastProbe = readGuard.executeRead {
+                    if (topicId > 0L) {
+                        sendQueryWithTimeout(TdApi.GetForumTopicHistory(chatId, topicId.toInt(), 1L, -99, 100))
+                    } else {
+                        sendQueryWithTimeout(TdApi.GetChatHistory(chatId, 1L, -99, 100, false))
+                    }
+                }
+                val fastMin = fastProbe.messages?.filterNotNull()
+                    ?.filter { topicId <= 0L || extractThreadId(it.topicId) == topicId }
+                    ?.minOfOrNull { it.id }
+                if (fastMin != null && fastMin > 0L) {
+                    return fastMin
+                }
+
+                // Walk backward keeping ONLY a single scalar Long (zero messages retained in RAM)
+                var cursor = 0L
+                var oldestId = 0L
+                var safetySteps = 0
+                while (safetySteps < 10_000) {
+                    safetySteps++
+                    var batchIds: List<Long> = emptyList()
+                    var miss = 0
+                    while (miss <= HybridPreScanner.HISTORY_CACHE_MISS_RETRIES) {
+                        val page = readGuard.executeRead {
+                            if (topicId > 0L) {
+                                sendQueryWithTimeout(
+                                    TdApi.GetForumTopicHistory(chatId, topicId.toInt(), cursor, 0, 100)
+                                )
+                            } else {
+                                sendQueryWithTimeout(
+                                    TdApi.GetChatHistory(chatId, cursor, 0, 100, false)
+                                )
+                            }
+                        }
+                        batchIds = page.messages?.filterNotNull()
+                            ?.filter { topicId <= 0L || extractThreadId(it.topicId) == topicId }
+                            ?.map { it.id }
+                            .orEmpty()
+                        if (batchIds.isNotEmpty() || miss == HybridPreScanner.HISTORY_CACHE_MISS_RETRIES) break
+                        miss++
+                        kotlinx.coroutines.delay(HybridPreScanner.HISTORY_CACHE_MISS_DELAY_MS)
+                    }
+                    if (batchIds.isEmpty()) break
+                    val pageMin = batchIds.minOrNull() ?: break
+                    if (oldestId > 0L && pageMin >= oldestId) break
+                    oldestId = pageMin
+                    cursor = pageMin
+                }
+                return oldestId
             }
 
             override suspend fun searchChatMessages(

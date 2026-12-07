@@ -48,4 +48,9 @@ data class CloneTaskEntity(
     val generateCodeIndex: Boolean = false,
     val generatedCodesSummary: String = "",
     val pinnedIndexMessageId: Long = 0L,
+    val sourceTopicId: Long = 0L,
+    val sourceTopicTitle: String = "",
+    val targetTopicId: Long = 0L,
+    val targetTopicTitle: String = "",
+    val checkpointMessageId: Long = 0L,
 )

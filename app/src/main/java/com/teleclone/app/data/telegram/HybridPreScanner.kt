@@ -1,5 +1,6 @@
 package com.teleclone.app.data.telegram
 
+import androidx.compose.runtime.Immutable
 import com.teleclone.app.data.model.CloneMessageEntity
 import com.teleclone.app.data.model.CloneMessageStatus
 import com.teleclone.app.data.model.CloneSettings
@@ -12,13 +13,20 @@ enum class SearchFilterKind {
     AUDIO,
 }
 
+@Immutable
 data class ForumTopicDescriptor(
     val threadId: Long,
     val name: String,
     val iconColor: Int = 0,
     val iconCustomEmojiId: Long = 0L,
     val isGeneral: Boolean = false,
-)
+) {
+    companion object {
+        const val ALL_TOPICS_ID = 0L
+        const val TARGET_AUTO_MIRROR_ID = 0L
+        const val TARGET_GENERAL_CHAT_ID = -1L
+    }
+}
 
 data class TopicMappingResult(
     val sourceIsForum: Boolean,
@@ -57,6 +65,45 @@ interface HybridScanGateway<T> {
         fromMessageId: Long,
         limit: Int,
     ): SearchPageResult<T>
+
+    suspend fun getChatMessageCountEstimate(chatId: Long, topicId: Long = 0L): Int = 0
+
+    /**
+     * Fetches up to [limit] chronological messages strictly newer than [afterMessageId] (`id > afterMessageId`),
+     * ordered ascending by message ID. Default implementation adapts legacy [fetchHistoryPage].
+     */
+    suspend fun fetchHistoryPageForward(
+        chatId: Long,
+        afterMessageId: Long,
+        limit: Int,
+    ): List<CloneableMessage<T>> {
+        val safeLimit = limit.coerceIn(1, 100)
+        val raw = fetchHistoryPage(chatId, afterMessageId, safeLimit)
+        return raw.asSequence()
+            .filter { it.id > afterMessageId }
+            .sortedBy { it.id }
+            .take(safeLimit)
+            .toList()
+    }
+
+    /**
+     * Fetches up to [limit] chronological messages strictly belonging to forum [topicId]
+     * with `id > afterMessageId`, ordered ascending by message ID.
+     */
+    suspend fun fetchForumTopicHistoryPageForward(
+        chatId: Long,
+        topicId: Long,
+        afterMessageId: Long,
+        limit: Int,
+    ): List<CloneableMessage<T>> {
+        val safeLimit = limit.coerceIn(1, 100)
+        val raw = fetchHistoryPage(chatId, afterMessageId, safeLimit)
+        return raw.asSequence()
+            .filter { it.id > afterMessageId && it.originThreadId == topicId }
+            .sortedBy { it.id }
+            .take(safeLimit)
+            .toList()
+    }
 }
 
 object HybridPreScanner {
@@ -91,6 +138,8 @@ object HybridPreScanner {
         timeoutMs: Long = CloneReliabilityExecutor.DEFAULT_TIMEOUT_MS,
         delayFn: (suspend (Long) -> Unit)? = null,
         onFloodWaitTick: (suspend (Int) -> Unit)? = null,
+        selectedSourceTopicId: Long = ForumTopicDescriptor.ALL_TOPICS_ID,
+        selectedTargetTopicId: Long = ForumTopicDescriptor.TARGET_AUTO_MIRROR_ID,
     ): TopicMappingResult {
         val sourceIsForum = runWithReliability(timeoutMs, delayFn, onFloodWaitTick) {
             gateway.isForumSupergroup(sourceChatId)
@@ -99,7 +148,7 @@ object HybridPreScanner {
             gateway.isForumSupergroup(targetChatId)
         }
 
-        if (!sourceIsForum) {
+        if (!sourceIsForum && selectedTargetTopicId == ForumTopicDescriptor.TARGET_AUTO_MIRROR_ID) {
             return TopicMappingResult(
                 sourceIsForum = false,
                 targetIsForum = targetIsForum,
@@ -108,13 +157,24 @@ object HybridPreScanner {
             )
         }
 
-        val sourceTopics = runWithReliability(timeoutMs, delayFn, onFloodWaitTick) {
-            gateway.listForumTopics(sourceChatId)
+        val sourceTopics = if (sourceIsForum) {
+            val all = runWithReliability(timeoutMs, delayFn, onFloodWaitTick) {
+                gateway.listForumTopics(sourceChatId)
+            }
+            if (selectedSourceTopicId > 0L) {
+                all.filter { it.threadId == selectedSourceTopicId }
+                    .ifEmpty { listOf(ForumTopicDescriptor(selectedSourceTopicId, "Tópico #$selectedSourceTopicId")) }
+            } else {
+                all
+            }
+        } else {
+            emptyList()
         }
+
         if (!targetIsForum) {
             val fallbackMap = sourceTopics.associate { it.threadId to 0L }
             return TopicMappingResult(
-                sourceIsForum = true,
+                sourceIsForum = sourceIsForum,
                 targetIsForum = false,
                 topicCount = sourceTopics.size,
                 threadMap = fallbackMap,
@@ -125,6 +185,44 @@ object HybridPreScanner {
             gateway.listForumTopics(targetChatId)
         }
         val targetGeneral = targetTopics.firstOrNull { it.isGeneral }
+
+        // Explicit target routing override: General chat or specific target topic
+        if (selectedTargetTopicId == ForumTopicDescriptor.TARGET_GENERAL_CHAT_ID) {
+            val generalId = targetGeneral?.threadId ?: 0L
+            val effectiveForumTarget = generalId > 0L
+            val forcedMap = if (sourceTopics.isNotEmpty()) {
+                sourceTopics.associate { it.threadId to generalId }
+            } else {
+                mapOf(0L to generalId)
+            }
+            val titles = if (generalId > 0L) mapOf(generalId to (targetGeneral?.name ?: "Geral")) else emptyMap()
+            return TopicMappingResult(
+                sourceIsForum = sourceIsForum,
+                targetIsForum = effectiveForumTarget,
+                topicCount = sourceTopics.size,
+                threadMap = forcedMap,
+                topicTitlesByTargetThread = titles,
+            )
+        }
+
+        if (selectedTargetTopicId > 0L) {
+            val explicitTarget = targetTopics.firstOrNull { it.threadId == selectedTargetTopicId }
+            val forcedMap = if (sourceTopics.isNotEmpty()) {
+                sourceTopics.associate { it.threadId to selectedTargetTopicId }
+            } else {
+                mapOf(0L to selectedTargetTopicId)
+            }
+            val title = explicitTarget?.name?.ifBlank { "Tópico #$selectedTargetTopicId" }
+                ?: "Tópico #$selectedTargetTopicId"
+            return TopicMappingResult(
+                sourceIsForum = sourceIsForum,
+                targetIsForum = true,
+                topicCount = sourceTopics.size,
+                threadMap = forcedMap,
+                topicTitlesByTargetThread = mapOf(selectedTargetTopicId to title),
+            )
+        }
+
         val targetByName = targetTopics
             .associateBy { it.name.trim().lowercase() }
             .toMutableMap()
@@ -153,7 +251,7 @@ object HybridPreScanner {
         }
 
         return TopicMappingResult(
-            sourceIsForum = true,
+            sourceIsForum = sourceIsForum,
             targetIsForum = true,
             topicCount = sourceTopics.size,
             threadMap = mapping,

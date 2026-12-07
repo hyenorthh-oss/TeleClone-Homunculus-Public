@@ -1,5 +1,6 @@
 package com.teleclone.app.data.telegram
 
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneMessageEntity
 import com.teleclone.app.data.model.CloneMessageStatus
 import com.teleclone.app.data.model.CloneSettings
@@ -10,6 +11,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -96,6 +98,18 @@ interface CloneExecutionGateway<T> : HybridScanGateway<T> {
 interface TaskQueueStore {
     suspend fun saveScannedMessages(items: List<CloneMessageEntity>)
     suspend fun getPendingMessages(taskId: Long): List<CloneMessageEntity>
+    suspend fun getPendingMessagesPaged(
+        taskId: Long,
+        afterMessageId: Long,
+        limit: Int,
+    ): List<CloneMessageEntity> = getPendingMessages(taskId)
+        .asSequence()
+        .filter { it.messageId > afterMessageId }
+        .take(limit.coerceAtLeast(1))
+        .toList()
+
+    suspend fun getMaxMessageId(taskId: Long): Long = 0L
+
     suspend fun countByStatus(taskId: Long, status: String): Int
     suspend fun markSent(taskId: Long, messageIds: List<Long>)
     suspend fun markFailedPermanent(taskId: Long, messageIds: List<Long>, reason: String)
@@ -110,6 +124,14 @@ interface TaskQueueStore {
         updatedAt: Long,
     )
     suspend fun updateStatus(taskId: Long, status: String, updatedAt: Long)
+
+    suspend fun getCheckpoint(
+        sourceChatId: Long,
+        targetChatId: Long,
+        sourceTopicId: Long,
+    ): CloneCheckpointEntity? = null
+
+    suspend fun upsertCheckpoint(checkpoint: CloneCheckpointEntity) = Unit
 }
 
 object HistoryPagePaginator {
@@ -318,8 +340,15 @@ class CloneSessionRunner<T>(
 
     private class RestrictedRedirectSignal(val reason: String) : Exception(reason)
 
+    private data class StreamWindow<T>(
+        val messages: List<CloneableMessage<T>>,
+        val maxScannedId: Long,
+    )
+
     private val publishedTopicCodes = LinkedHashMap<Long, IndexedBlockEntry>()
     private val topicTitlesByTargetThread = LinkedHashMap<Long, String>()
+    private var baseCheckpointClonedCount: Int = 0
+    private var activeTopicMapping: TopicMappingResult? = null
 
     @Volatile
     private var activeCode: String? = null
@@ -335,7 +364,8 @@ class CloneSessionRunner<T>(
         isPaused: Boolean = false,
         forceImmediate: Boolean = false,
     ) {
-        val remaining = (task.totalFound - task.clonedCount - task.failedPermanentCount).coerceAtLeast(0)
+        val estimatedTotal = maxOf(task.totalFound, task.totalMessagesEstimate)
+        val remaining = (estimatedTotal - task.clonedCount - task.failedPermanentCount).coerceAtLeast(0)
         onTelemetry?.invoke(rateMeter.snapshot(remaining, nowMs()), activeCode)
         onProgress?.invoke(task, statusText, floodWaitSeconds, isPaused, forceImmediate)
     }
@@ -348,98 +378,96 @@ class CloneSessionRunner<T>(
         var currentTask = initialTask
         onTaskUpdated(currentTask)
 
-        // ==================== FASE A: PRÉ-SCAN HÍBRIDO ====================
-        val cachedMessages = LinkedHashMap<Long, CloneableMessage<T>>()
-        if (currentTask.totalFound == 0 && store.getPendingMessages(currentTask.id).isEmpty()) {
-            currentTask = currentTask.copy(
-                status = CloneTaskStatus.SCANNING,
-                updatedAt = nowMs(),
-            )
-            onTaskUpdated(currentTask)
-            store.updateTask(currentTask)
-            emitProgress(
-                currentTask,
-                "Contabilizando arquivos e tópicos do canal de origem...",
-                null,
-                false,
-                true,
-            )
+        // ==================== FASE A: SETUP LEVE & CHECKPOINT ====================
+        currentTask = currentTask.copy(
+            status = CloneTaskStatus.SCANNING,
+            updatedAt = nowMs(),
+        )
+        onTaskUpdated(currentTask)
+        store.updateTask(currentTask)
+        emitProgress(
+            currentTask,
+            "Preparando tópicos e retomada por checkpoint...",
+            null,
+            false,
+            true,
+        )
 
-            val settings = settingsProvider()
-            val scanResult = HybridPreScanner.scan(
-                taskId = currentTask.id,
-                sourceChatId = currentTask.sourceChatId,
-                targetChatId = currentTask.targetChatId,
-                settings = settings,
-                gateway = gateway,
-                timeoutMs = timeoutMs,
-                delayFn = delayFn,
-                onFloodWaitTick = { remaining ->
-                    emitProgress(
-                        currentTask,
-                        "Aguardando limite do Telegram (${remaining}s)...",
-                        remaining,
-                        false,
-                        true,
-                    )
-                },
-                onScanProgress = { scanned ->
-                    emitProgress(
-                        currentTask,
-                        "Contabilizando arquivos e tópicos ($scanned encontrados)...",
-                        null,
-                        false,
-                        false,
-                    )
-                },
-            )
+        val savedCheckpoint = store.getCheckpoint(
+            sourceChatId = currentTask.sourceChatId,
+            targetChatId = currentTask.targetChatId,
+            sourceTopicId = currentTask.sourceTopicId,
+        )
+        baseCheckpointClonedCount = savedCheckpoint?.totalClonedSoFar ?: 0
 
-            cachedMessages.putAll(scanResult.messagesById)
-            topicTitlesByTargetThread.putAll(scanResult.topicTitlesByTargetThread)
-            store.saveScannedMessages(scanResult.queuedItems)
+        val topicMapping = HybridPreScanner.mapForumTopics(
+            sourceChatId = currentTask.sourceChatId,
+            targetChatId = currentTask.targetChatId,
+            gateway = gateway,
+            timeoutMs = timeoutMs,
+            delayFn = delayFn,
+            onFloodWaitTick = { remaining ->
+                emitProgress(
+                    currentTask,
+                    "Aguardando limite do Telegram (${remaining}s)...",
+                    remaining,
+                    false,
+                    true,
+                )
+            },
+            selectedSourceTopicId = currentTask.sourceTopicId,
+            selectedTargetTopicId = currentTask.targetTopicId,
+        )
+        activeTopicMapping = topicMapping
+        topicTitlesByTargetThread.putAll(topicMapping.topicTitlesByTargetThread)
 
-            currentTask = currentTask.copy(
-                status = CloneTaskStatus.RUNNING,
-                totalFound = scanResult.totalEligible,
-                totalMessagesEstimate = scanResult.totalEligible,
-                videoCount = scanResult.videoCount,
-                photoCount = scanResult.photoCount,
-                otherCount = scanResult.otherCount,
-                topicCount = scanResult.topicCount,
-                filteredSkippedCount = scanResult.filteredSkippedCount,
-                targetIsForum = scanResult.targetIsForum,
-                clonedCount = 0,
-                failedPermanentCount = 0,
-                updatedAt = nowMs(),
-            )
-            onTaskUpdated(currentTask)
-            store.updateTask(currentTask)
-
-            val summaryText = buildString {
-                append("Scan: ${scanResult.totalEligible} itens (")
-                append("${scanResult.videoCount} vídeos, ")
-                append("${scanResult.photoCount} fotos, ")
-                append("${scanResult.otherCount} outros")
-                if (scanResult.topicCount > 0) {
-                    append(", ${scanResult.topicCount} tópicos")
-                }
-                append(")")
-            }
-            emitProgress(currentTask, summaryText, null, false, true)
+        val estimate = if (currentTask.totalMessagesEstimate > 0) {
+            currentTask.totalMessagesEstimate
         } else {
-            val sentAlready = store.countByStatus(currentTask.id, CloneMessageStatus.SENT)
-            val failedAlready = store.countByStatus(currentTask.id, CloneMessageStatus.FAILED_PERMANENT)
-            currentTask = currentTask.copy(
-                status = CloneTaskStatus.RUNNING,
-                clonedCount = sentAlready,
-                failedPermanentCount = failedAlready,
-                updatedAt = nowMs(),
-            )
-            onTaskUpdated(currentTask)
-            store.updateTask(currentTask)
+            runCatching {
+                val outcome = CloneReliabilityExecutor.executeWithPolicy(
+                    timeoutMs = timeoutMs,
+                    skipOnForwardsRestricted = false,
+                    delayFn = delayFn,
+                ) {
+                    gateway.getChatMessageCountEstimate(currentTask.sourceChatId, currentTask.sourceTopicId)
+                }
+                (outcome as? ReliabilityOutcome.Success)?.value ?: 0
+            }.getOrDefault(0)
         }
 
-        // ==================== FASE B: ENVIO COM BARREIRA ====================
+        val sentAlready = store.countByStatus(currentTask.id, CloneMessageStatus.SENT)
+        val failedAlready = store.countByStatus(currentTask.id, CloneMessageStatus.FAILED_PERMANENT)
+        val maxEnqueuedId = store.getMaxMessageId(currentTask.id)
+        var streamCursorId = maxOf(
+            currentTask.lastClonedMessageId,
+            currentTask.checkpointMessageId,
+            savedCheckpoint?.lastClonedMessageId ?: 0L,
+            maxEnqueuedId,
+        )
+
+        currentTask = currentTask.copy(
+            status = CloneTaskStatus.RUNNING,
+            totalMessagesEstimate = maxOf(estimate, currentTask.totalFound),
+            topicCount = maxOf(currentTask.topicCount, topicMapping.topicCount),
+            targetIsForum = topicMapping.targetIsForum,
+            clonedCount = sentAlready,
+            failedPermanentCount = failedAlready,
+            checkpointMessageId = streamCursorId,
+            updatedAt = nowMs(),
+        )
+        onTaskUpdated(currentTask)
+        store.updateTask(currentTask)
+
+        val resumeLabel = if (streamCursorId > 0L) {
+            "Retomando do checkpoint (#msg $streamCursorId)..."
+        } else if (currentTask.sourceTopicId > 0L) {
+            "Clonando tópico #${currentTask.sourceTopicId} em lotes..."
+        } else {
+            "Clonando em lotes paginados..."
+        }
+        emitProgress(currentTask, resumeLabel, null, false, true)
+
         val sourceChatProtected = runCatching {
             val outcome = CloneReliabilityExecutor.executeWithPolicy(
                 timeoutMs = timeoutMs,
@@ -458,18 +486,136 @@ class CloneSessionRunner<T>(
             (outcome as? ReliabilityOutcome.Success)?.value == true
         }.getOrDefault(false)
 
-        val pendingPhaseB = store.getPendingMessages(currentTask.id)
-        if (pendingPhaseB.isNotEmpty()) {
-            currentTask = executeQueuePass(
-                startTask = currentTask,
-                queueEntities = pendingPhaseB,
-                cachedMessages = cachedMessages,
-                sourceChatProtected = sourceChatProtected,
-                isRecoveryPass = false,
-            )
+        // Drena eventuais pendentes deixados por pausa anterior antes de avançar o cursor
+        currentTask = drainPendingStorePaged(
+            startTask = currentTask,
+            sourceChatProtected = sourceChatProtected,
+            isRecoveryPass = false,
+        )
+
+        // ==================== FASE B: STREAMING PAGINADO EM LOTES (50-100) ====================
+        val pageFetchSize = if (currentTask.isBatchMode) {
+            currentTask.batchBlockSize.coerceIn(MIN_STREAM_PAGE_SIZE, MAX_STREAM_PAGE_SIZE)
+        } else {
+            DEFAULT_STREAM_PAGE_SIZE
+        }
+        val targetWindowSize = if (currentTask.isBatchMode) {
+            currentTask.batchBlockSize.coerceIn(1, MAX_BATCH_WINDOW_SIZE)
+        } else {
+            DEFAULT_STREAM_PAGE_SIZE
         }
 
-        // ==================== FASE C: REPESCAGEM AUTOMÁTICA ====================
+        var hasCompletedAnyBatch = false
+        while (currentCoroutineContext().isActive) {
+            val window = fetchNextStreamingWindow(
+                task = currentTask,
+                afterMessageId = streamCursorId,
+                desiredCount = targetWindowSize,
+                pageSize = pageFetchSize,
+            )
+            if (window.messages.isEmpty()) {
+                break
+            }
+
+            if (hasCompletedAnyBatch && currentTask.isBatchMode) {
+                val jitterMs = CloneBatchPlanner.computeJitterDelayMs(
+                    minDelayMs = currentTask.batchJitterMinMs,
+                    maxDelayMs = currentTask.batchJitterMaxMs,
+                    random = random,
+                )
+                if (jitterMs > 0L) {
+                    val formatted = String.format(Locale.US, "%.1fs", jitterMs / 1000.0)
+                    emitProgress(
+                        currentTask,
+                        "Modo Lote • Pausa jitter entre janelas: $formatted...",
+                        null,
+                        false,
+                        true,
+                    )
+                    pause(jitterMs)
+                }
+            }
+
+            val latestSettings = settingsProvider()
+            var addVideo = 0
+            var addPhoto = 0
+            var addOther = 0
+            var addFiltered = 0
+            val batchEntities = mutableListOf<CloneMessageEntity>()
+            val batchEligibleMessages = mutableListOf<CloneableMessage<T>>()
+
+            for (rawMsg in window.messages) {
+                if (currentTask.sourceTopicId > 0L && rawMsg.originThreadId != currentTask.sourceTopicId) {
+                    continue
+                }
+                if (rawMsg.type == CloneMessageType.UNSUPPORTED) {
+                    continue
+                }
+                if (!CloneBatchPlanner.isAllowedBySettings(rawMsg.type, latestSettings)) {
+                    addFiltered++
+                    continue
+                }
+                when (rawMsg.type) {
+                    CloneMessageType.VIDEO -> addVideo++
+                    CloneMessageType.PHOTO -> addPhoto++
+                    else -> addOther++
+                }
+                val resolvedTargetThread = resolveTargetThreadId(currentTask, topicMapping, rawMsg.originThreadId)
+                val mappedMsg = rawMsg.copy(targetThreadId = resolvedTargetThread)
+                batchEligibleMessages.add(mappedMsg)
+                batchEntities.add(
+                    CloneMessageEntity(
+                        taskId = currentTask.id,
+                        messageId = mappedMsg.id,
+                        albumId = mappedMsg.mediaAlbumId,
+                        originThreadId = mappedMsg.originThreadId,
+                        targetThreadId = resolvedTargetThread,
+                        mediaType = mappedMsg.type.name,
+                        status = CloneMessageStatus.PENDING,
+                    )
+                )
+            }
+
+            if (batchEntities.isNotEmpty()) {
+                store.saveScannedMessages(batchEntities)
+            }
+
+            val newFound = currentTask.totalFound + batchEligibleMessages.size
+            currentTask = currentTask.copy(
+                totalFound = newFound,
+                totalMessagesEstimate = maxOf(currentTask.totalMessagesEstimate, newFound),
+                videoCount = currentTask.videoCount + addVideo,
+                photoCount = currentTask.photoCount + addPhoto,
+                otherCount = currentTask.otherCount + addOther,
+                filteredSkippedCount = currentTask.filteredSkippedCount + addFiltered,
+                updatedAt = nowMs(),
+            )
+            onTaskUpdated(currentTask)
+            store.updateTask(currentTask)
+
+            if (batchEligibleMessages.isNotEmpty()) {
+                currentTask = dispatchBatchMessages(
+                    startTask = currentTask,
+                    resolvedMessages = batchEligibleMessages,
+                    settings = latestSettings,
+                    sourceChatProtected = sourceChatProtected,
+                    isRecoveryPass = false,
+                )
+                hasCompletedAnyBatch = true
+            }
+
+            streamCursorId = maxOf(streamCursorId, window.maxScannedId)
+            currentTask = currentTask.copy(
+                checkpointMessageId = maxOf(currentTask.checkpointMessageId, streamCursorId),
+                lastClonedMessageId = maxOf(currentTask.lastClonedMessageId, streamCursorId),
+                updatedAt = nowMs(),
+            )
+            onTaskUpdated(currentTask)
+            store.updateTask(currentTask)
+            persistCheckpoint(currentTask, streamCursorId)
+        }
+
+        // ==================== FASE C: REPESCAGEM AUTOMÁTICA (PAGINADA) ====================
         currentTask = currentTask.copy(
             status = CloneTaskStatus.VERIFYING,
             updatedAt = nowMs(),
@@ -486,32 +632,31 @@ class CloneSessionRunner<T>(
 
         for (round in 1..2) {
             if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
-            val missing = store.getPendingMessages(currentTask.id)
-            if (missing.isEmpty()) break
+            val firstMissingPage = store.getPendingMessagesPaged(currentTask.id, 0L, RECOVERY_PAGE_SIZE)
+            if (firstMissingPage.isEmpty()) break
 
             emitProgress(
                 currentTask,
-                "Repescagem automática (rodada $round/2 • ${missing.size} faltantes)...",
+                "Repescagem automática (rodada $round/2)...",
                 null,
                 false,
                 true,
             )
-            currentTask = executeQueuePass(
+            currentTask = drainPendingStorePaged(
                 startTask = currentTask,
-                queueEntities = missing,
-                cachedMessages = cachedMessages,
                 sourceChatProtected = sourceChatProtected,
                 isRecoveryPass = true,
             )
         }
 
-        val remainingUnconfirmed = store.getPendingMessages(currentTask.id)
-        if (remainingUnconfirmed.isNotEmpty()) {
-            val reason = remainingUnconfirmed.firstOrNull { it.errorMessage.isNotBlank() }?.errorMessage
+        while (currentCoroutineContext().isActive) {
+            val remainingPage = store.getPendingMessagesPaged(currentTask.id, 0L, RECOVERY_PAGE_SIZE)
+            if (remainingPage.isEmpty()) break
+            val reason = remainingPage.firstOrNull { it.errorMessage.isNotBlank() }?.errorMessage
                 ?: "Falha persistente após repescagem"
             store.markFailedPermanent(
                 taskId = currentTask.id,
-                messageIds = remainingUnconfirmed.map { it.messageId },
+                messageIds = remainingPage.map { it.messageId },
                 reason = reason,
             )
             currentTask = currentTask.copy(
@@ -535,8 +680,8 @@ class CloneSessionRunner<T>(
             val sentIndexId = runCatching {
                 gateway.sendTextMessage(
                     targetChatId = currentTask.targetChatId,
-                    targetThreadId = 0L,
-                    targetIsForum = false,
+                    targetThreadId = if (currentTask.targetTopicId > 0L) currentTask.targetTopicId else 0L,
+                    targetIsForum = currentTask.targetTopicId > 0L && currentTask.targetIsForum,
                     text = indexText,
                 )
             }.getOrDefault(0L)
@@ -557,18 +702,157 @@ class CloneSessionRunner<T>(
             totalMessagesEstimate = finalTotal,
             generatedCodesSummary = codesSummary,
             pinnedIndexMessageId = pinnedIndexId,
+            checkpointMessageId = maxOf(currentTask.checkpointMessageId, streamCursorId),
             updatedAt = nowMs(),
         )
         onTaskUpdated(completed)
         store.updateTask(completed)
+        persistCheckpoint(completed, completed.checkpointMessageId)
         emitProgress(completed, "Clonagem Concluída!", null, false, true)
         return completed
+    }
+
+    private fun resolveTargetThreadId(
+        task: CloneTaskEntity,
+        topicMapping: TopicMappingResult,
+        originThreadId: Long,
+    ): Long {
+        if (!topicMapping.targetIsForum) return 0L
+        if (task.targetTopicId == ForumTopicDescriptor.TARGET_GENERAL_CHAT_ID) {
+            return topicMapping.threadMap[originThreadId] ?: topicMapping.threadMap[0L] ?: 0L
+        }
+        if (task.targetTopicId > 0L) {
+            return task.targetTopicId
+        }
+        return topicMapping.threadMap[originThreadId] ?: 0L
+    }
+
+    private suspend fun persistCheckpoint(task: CloneTaskEntity, lastMessageId: Long) {
+        if (lastMessageId <= 0L) return
+        val effectiveLast = maxOf(task.checkpointMessageId, task.lastClonedMessageId, lastMessageId)
+        store.upsertCheckpoint(
+            CloneCheckpointEntity(
+                sourceChatId = task.sourceChatId,
+                targetChatId = task.targetChatId,
+                sourceTopicId = task.sourceTopicId,
+                targetTopicId = task.targetTopicId,
+                lastClonedMessageId = effectiveLast,
+                totalClonedSoFar = baseCheckpointClonedCount + task.clonedCount,
+                updatedAt = nowMs(),
+            )
+        )
+    }
+
+    private suspend fun fetchNextStreamingWindow(
+        task: CloneTaskEntity,
+        afterMessageId: Long,
+        desiredCount: Int,
+        pageSize: Int,
+    ): StreamWindow<T> {
+        val collected = LinkedHashMap<Long, CloneableMessage<T>>()
+        var cursor = afterMessageId
+        var maxScanned = afterMessageId
+        val safePageSize = pageSize.coerceIn(1, 99)
+        var safetyPages = 0
+        val maxPagesForWindow = 10
+
+        while (safetyPages < maxPagesForWindow && currentCoroutineContext().isActive) {
+            safetyPages++
+            var rawPage: List<CloneableMessage<T>> = emptyList()
+            var emptyAttempt = 0
+            while (emptyAttempt <= HybridPreScanner.HISTORY_CACHE_MISS_RETRIES) {
+                val outcome = CloneReliabilityExecutor.executeWithPolicy(
+                    timeoutMs = timeoutMs,
+                    backoffMs = backoffMs,
+                    skipOnForwardsRestricted = false,
+                    onFloodWaitTick = { remaining ->
+                        emitProgress(
+                            task,
+                            "Aguardando limite do Telegram (${remaining}s)...",
+                            remaining,
+                            false,
+                            true,
+                        )
+                    },
+                    delayFn = delayFn,
+                ) {
+                    if (task.sourceTopicId > 0L) {
+                        gateway.fetchForumTopicHistoryPageForward(
+                            chatId = task.sourceChatId,
+                            topicId = task.sourceTopicId,
+                            afterMessageId = cursor,
+                            limit = safePageSize,
+                        )
+                    } else {
+                        gateway.fetchHistoryPageForward(
+                            chatId = task.sourceChatId,
+                            afterMessageId = cursor,
+                            limit = safePageSize,
+                        )
+                    }
+                }
+                rawPage = (outcome as? ReliabilityOutcome.Success)?.value.orEmpty()
+                if (rawPage.isNotEmpty() || cursor > 0L || emptyAttempt == HybridPreScanner.HISTORY_CACHE_MISS_RETRIES) {
+                    break
+                }
+                emptyAttempt++
+                pause(HybridPreScanner.HISTORY_CACHE_MISS_DELAY_MS)
+            }
+
+            if (rawPage.isEmpty()) break
+
+            val ordered = rawPage
+                .asSequence()
+                .filter { it.id > maxScanned }
+                .sortedBy { it.id }
+                .toList()
+            if (ordered.isEmpty()) break
+
+            maxScanned = maxOf(maxScanned, ordered.last().id)
+            for (msg in ordered) {
+                collected[msg.id] = msg
+            }
+
+            val tailAlbumId = ordered.last().mediaAlbumId
+            val needsAlbumTail = tailAlbumId != 0L && collected.size < desiredCount + 12
+            val needsMoreForWindow = collected.size < desiredCount
+            if (!needsAlbumTail && !needsMoreForWindow) {
+                break
+            }
+            if (ordered.last().id <= cursor && cursor > 0L) break
+            cursor = ordered.last().id
+        }
+
+        return StreamWindow(
+            messages = collected.values.toList().sortedBy { it.id },
+            maxScannedId = maxScanned,
+        )
+    }
+
+    private suspend fun drainPendingStorePaged(
+        startTask: CloneTaskEntity,
+        sourceChatProtected: Boolean,
+        isRecoveryPass: Boolean,
+    ): CloneTaskEntity {
+        var currentTask = startTask
+        var cursorAfterId = 0L
+        while (currentCoroutineContext().isActive) {
+            val page = store.getPendingMessagesPaged(currentTask.id, cursorAfterId, RECOVERY_PAGE_SIZE)
+            if (page.isEmpty()) break
+            cursorAfterId = page.last().messageId
+            currentTask = executeQueuePass(
+                startTask = currentTask,
+                queueEntities = page,
+                sourceChatProtected = sourceChatProtected,
+                isRecoveryPass = isRecoveryPass,
+            )
+        }
+        return currentTask
     }
 
     private suspend fun executeQueuePass(
         startTask: CloneTaskEntity,
         queueEntities: List<CloneMessageEntity>,
-        cachedMessages: MutableMap<Long, CloneableMessage<T>>,
         sourceChatProtected: Boolean,
         isRecoveryPass: Boolean,
     ): CloneTaskEntity {
@@ -580,45 +864,35 @@ class CloneSessionRunner<T>(
 
         for (entity in queueEntities) {
             if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
-            val cached = cachedMessages[entity.messageId]
-            val msg = cached ?: run {
-                val fetched = runCatching {
-                    when (
-                        val outcome = CloneReliabilityExecutor.executeWithPolicy(
-                            timeoutMs = timeoutMs,
-                            backoffMs = backoffMs,
-                            skipOnForwardsRestricted = false,
-                            onFloodWaitTick = { remaining ->
-                                emitProgress(
-                                    currentTask,
-                                    "Aguardando limite do Telegram (${remaining}s)...",
-                                    remaining,
-                                    false,
-                                    true,
-                                )
-                            },
-                            delayFn = delayFn,
-                        ) {
-                            gateway.getMessage(currentTask.sourceChatId, entity.messageId)
-                        }
+            val fetched = runCatching {
+                when (
+                    val outcome = CloneReliabilityExecutor.executeWithPolicy(
+                        timeoutMs = timeoutMs,
+                        backoffMs = backoffMs,
+                        skipOnForwardsRestricted = false,
+                        onFloodWaitTick = { remaining ->
+                            emitProgress(
+                                currentTask,
+                                "Aguardando limite do Telegram (${remaining}s)...",
+                                remaining,
+                                false,
+                                true,
+                            )
+                        },
+                        delayFn = delayFn,
                     ) {
-                        is ReliabilityOutcome.Success -> outcome.value
-                        is ReliabilityOutcome.RestrictedSkipped -> null
+                        gateway.getMessage(currentTask.sourceChatId, entity.messageId)
                     }
-                }.getOrNull()
-                if (fetched != null) {
-                    val mapped = fetched.copy(targetThreadId = entity.targetThreadId)
-                    cachedMessages[entity.messageId] = mapped
-                    mapped
-                } else {
-                    null
+                ) {
+                    is ReliabilityOutcome.Success -> outcome.value
+                    is ReliabilityOutcome.RestrictedSkipped -> null
                 }
-            }
+            }.getOrNull()
 
-            if (msg == null) {
+            if (fetched == null) {
                 missingOnOrigin.add(entity.messageId)
             } else {
-                resolvedMessages.add(msg.copy(targetThreadId = entity.targetThreadId))
+                resolvedMessages.add(fetched.copy(targetThreadId = entity.targetThreadId))
             }
         }
 
@@ -633,6 +907,23 @@ class CloneSessionRunner<T>(
 
         if (resolvedMessages.isEmpty()) return currentTask
 
+        return dispatchBatchMessages(
+            startTask = currentTask,
+            resolvedMessages = resolvedMessages,
+            settings = settings,
+            sourceChatProtected = sourceChatProtected,
+            isRecoveryPass = isRecoveryPass,
+        )
+    }
+
+    private suspend fun dispatchBatchMessages(
+        startTask: CloneTaskEntity,
+        resolvedMessages: List<CloneableMessage<T>>,
+        settings: CloneSettings,
+        sourceChatProtected: Boolean,
+        isRecoveryPass: Boolean,
+    ): CloneTaskEntity {
+        var currentTask = startTask
         val units = withContext(plannerContext) {
             CloneBatchPlanner.buildSendUnits(resolvedMessages, settings)
         }
@@ -647,58 +938,58 @@ class CloneSessionRunner<T>(
                 )
             }
             val prefetcher = BatchPrefetcher<T>(ioDispatcher = ioDispatcher)
-            var nextPreparedDeferred: Deferred<PreparedBatchBlock<T>>? = null
-            val engineScope = CoroutineScope(currentCoroutineContext())
-
-            for ((blockIdx, block) in blocks.withIndex()) {
-                if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
-
-                val preparedBlock = nextPreparedDeferred?.await()
-                nextPreparedDeferred = null
-
-                if (currentTask.generateCodeIndex && block.tdLibCalls.isNotEmpty()) {
-                    val sampleItem = block.tdLibCalls.first().items.first()
-                    ensureTopicCodeHeaderPublished(currentTask, sampleItem, block.messageCount)
-                }
-
-                for (call in block.tdLibCalls) {
+            coroutineScope {
+                var nextPreparedDeferred: Deferred<PreparedBatchBlock<T>>? = null
+                for ((blockIdx, block) in blocks.withIndex()) {
                     if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
-                    currentTask = dispatchAndConfirmItems(
-                        startTask = currentTask,
-                        items = call.items,
-                        sourceChatProtected = sourceChatProtected,
-                        statusPrefix = "Modo Lote (${block.messageCount} msgs)",
-                        prefetchedProtectedIds = preparedBlock?.protectedIds,
-                    )
-                }
 
-                if (blockIdx < blocks.lastIndex && currentCoroutineContext().isActive) {
-                    if (currentTask.prefetchEnabled) {
-                        nextPreparedDeferred = prefetcher.launchPrefetch(
-                            scope = engineScope,
-                            blockIndex = blockIdx + 1,
-                            block = blocks[blockIdx + 1],
-                            sourceChatId = currentTask.sourceChatId,
+                    val preparedBlock = nextPreparedDeferred?.await()
+                    nextPreparedDeferred = null
+
+                    if (currentTask.generateCodeIndex && block.tdLibCalls.isNotEmpty()) {
+                        val sampleItem = block.tdLibCalls.first().items.first()
+                        ensureTopicCodeHeaderPublished(currentTask, sampleItem, block.messageCount)
+                    }
+
+                    for (call in block.tdLibCalls) {
+                        if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
+                        currentTask = dispatchAndConfirmItems(
+                            startTask = currentTask,
+                            items = call.items,
                             sourceChatProtected = sourceChatProtected,
-                            gateway = gateway,
+                            statusPrefix = "Modo Lote (${block.messageCount} msgs)",
+                            prefetchedProtectedIds = preparedBlock?.protectedIds,
                         )
                     }
 
-                    val jitterMs = CloneBatchPlanner.computeJitterDelayMs(
-                        minDelayMs = currentTask.batchJitterMinMs,
-                        maxDelayMs = currentTask.batchJitterMaxMs,
-                        random = random,
-                    )
-                    val formatted = String.format(Locale.US, "%.1fs", jitterMs / 1000.0)
-                    val prefetchTag = if (currentTask.prefetchEnabled) " • Prefetch IO ativo" else ""
-                    emitProgress(
-                        currentTask,
-                        "Modo Lote (${block.messageCount} msgs) • Pausa jitter: $formatted$prefetchTag...",
-                        null,
-                        false,
-                        true,
-                    )
-                    if (jitterMs > 0L) pause(jitterMs)
+                    if (blockIdx < blocks.lastIndex && currentCoroutineContext().isActive) {
+                        if (currentTask.prefetchEnabled) {
+                            nextPreparedDeferred = prefetcher.launchPrefetch(
+                                scope = this,
+                                blockIndex = blockIdx + 1,
+                                block = blocks[blockIdx + 1],
+                                sourceChatId = currentTask.sourceChatId,
+                                sourceChatProtected = sourceChatProtected,
+                                gateway = gateway,
+                            )
+                        }
+
+                        val jitterMs = CloneBatchPlanner.computeJitterDelayMs(
+                            minDelayMs = currentTask.batchJitterMinMs,
+                            maxDelayMs = currentTask.batchJitterMaxMs,
+                            random = random,
+                        )
+                        val formatted = String.format(Locale.US, "%.1fs", jitterMs / 1000.0)
+                        val prefetchTag = if (currentTask.prefetchEnabled) " • Prefetch IO ativo" else ""
+                        emitProgress(
+                            currentTask,
+                            "Modo Lote (${block.messageCount} msgs) • Pausa jitter: $formatted$prefetchTag...",
+                            null,
+                            false,
+                            true,
+                        )
+                        if (jitterMs > 0L) pause(jitterMs)
+                    }
                 }
             }
         } else {
@@ -739,6 +1030,14 @@ class CloneSessionRunner<T>(
         }
 
         return currentTask
+    }
+
+    companion object {
+        const val MIN_STREAM_PAGE_SIZE = 50
+        const val MAX_STREAM_PAGE_SIZE = 99
+        const val DEFAULT_STREAM_PAGE_SIZE = 75
+        const val MAX_BATCH_WINDOW_SIZE = 250
+        const val RECOVERY_PAGE_SIZE = 50
     }
 
     private suspend fun ensureTopicCodeHeaderPublished(

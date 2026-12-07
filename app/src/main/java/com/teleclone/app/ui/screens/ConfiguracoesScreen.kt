@@ -4,10 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,10 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -40,12 +41,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.teleclone.app.data.model.CloneSettings
@@ -79,259 +82,271 @@ fun ConfiguracoesScreen(
     onClearCache: () -> Unit,
 ) {
     val palette = LocalHomunculusPalette.current
+    val backdropModes = remember { HomunculusBackdropMode.entries }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TopWhiteFlame()
-        HomunculusHeader(compact = true, showGratitude = true)
-
-        Text(
-            text = "Configurações",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = palette.textPrimary,
-            modifier = Modifier.padding(bottom = 2.dp),
-        )
-
-        // Estética Homunculus (Lilás vs Dark + Fundos)
-        SettingsSectionCard(
-            title = "Aparência Homunculus",
-            icon = Icons.Rounded.AutoAwesome,
-        ) {
-            Text(
-                text = "Variante Visual",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                VariantOptionCard(
-                    modifier = Modifier.weight(1f),
-                    title = "Homunculus Dark",
-                    subtitle = "Fundo Preto (#050505 • Padrão)",
-                    baseColor = DarkHomunculusPalette.background,
-                    accentColor = DarkHomunculusPalette.accentPrimary,
-                    badgeColor = DarkHomunculusPalette.borderSubtle,
-                    selected = appearance.variant == HomunculusVariant.DARK,
-                    onClick = { onSelectVariant(HomunculusVariant.DARK) },
-                )
-                VariantOptionCard(
-                    modifier = Modifier.weight(1f),
-                    title = "Homunculus Lilás",
-                    subtitle = "Fundo Lilás (#EEE4F5)",
-                    baseColor = LilasHomunculusPalette.background,
-                    accentColor = LilasHomunculusPalette.accentPrimary,
-                    badgeColor = LilasHomunculusPalette.statusBoxBackground,
-                    selected = appearance.variant == HomunculusVariant.LILAS,
-                    onClick = { onSelectVariant(HomunculusVariant.LILAS) },
+        item(key = "cfg_top_flame", contentType = "header") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopWhiteFlame()
+                HomunculusHeader(compact = true, showGratitude = true)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Configurações",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textPrimary,
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "Fundo Ilustrado (Crossfade 14s)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        item(key = "cfg_appearance", contentType = "appearance_card") {
+            SettingsSectionCard(
+                title = "Aparência Homunculus",
+                icon = Icons.Rounded.AutoAwesome,
             ) {
-                HomunculusBackdropMode.entries.forEach { mode ->
-                    val isSelected = appearance.backdropMode == mode
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (isSelected) palette.accentContainer else palette.surfaceElevated)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) palette.accentPrimary else palette.borderSubtle,
-                                shape = RoundedCornerShape(50),
+                Text(
+                    text = "Variante Visual",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    VariantOptionCard(
+                        modifier = Modifier.weight(1f),
+                        title = "Homunculus Dark",
+                        subtitle = "Fundo Preto (#050505 • Padrão)",
+                        baseColor = DarkHomunculusPalette.background,
+                        accentColor = DarkHomunculusPalette.accentPrimary,
+                        badgeColor = DarkHomunculusPalette.borderSubtle,
+                        selected = appearance.variant == HomunculusVariant.DARK,
+                        onClick = { onSelectVariant(HomunculusVariant.DARK) },
+                    )
+                    VariantOptionCard(
+                        modifier = Modifier.weight(1f),
+                        title = "Homunculus Lilás",
+                        subtitle = "Fundo Lilás (#EEE4F5)",
+                        baseColor = LilasHomunculusPalette.background,
+                        accentColor = LilasHomunculusPalette.accentPrimary,
+                        badgeColor = LilasHomunculusPalette.statusBoxBackground,
+                        selected = appearance.variant == HomunculusVariant.LILAS,
+                        onClick = { onSelectVariant(HomunculusVariant.LILAS) },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "Fundo Ilustrado (Crossfade 14s)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = backdropModes,
+                        key = { it.storageKey },
+                        contentType = { "backdrop_chip" },
+                    ) { mode ->
+                        val isSelected = appearance.backdropMode == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isSelected) palette.accentContainer else palette.surfaceElevated)
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) palette.accentPrimary else palette.borderSubtle,
+                                    shape = RoundedCornerShape(50),
+                                )
+                                .clickable { onSelectBackdrop(mode) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) palette.accentPrimary else palette.textSecondary,
                             )
-                            .clickable { onSelectBackdrop(mode) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) palette.accentPrimary else palette.textSecondary,
-                        )
+                        }
                     }
                 }
             }
         }
 
-        // Sistema de Códigos Curtos e Índice Fixado
-        SettingsSectionCard(
-            title = "Índice e Códigos (#abc123)",
-            icon = Icons.Rounded.Tag,
-        ) {
-            SettingsSwitchRow(
-                label = "Gerar índice com códigos (#abc123)",
-                checked = settings.generateCodeIndex,
-                onCheckedChange = onGenerateCodeIndexChange,
-            )
-            Text(
-                text = "Publica cabeçalho #código em cada bloco/tópico no destino e fixa uma mensagem-índice ao concluir.",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
-            )
-        }
-
-        // Cadência Anti-Ban
-        SettingsSectionCard(
-            title = "Cadência Anti-Ban",
-            icon = Icons.Rounded.Speed,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        item(key = "cfg_code_index", contentType = "settings_card") {
+            SettingsSectionCard(
+                title = "Índice e Códigos (#abc123)",
+                icon = Icons.Rounded.Tag,
             ) {
-                Text(
-                    text = "Intervalo entre envios",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.textPrimary,
+                SettingsSwitchRow(
+                    label = "Gerar índice com códigos (#abc123)",
+                    checked = settings.generateCodeIndex,
+                    onCheckedChange = onGenerateCodeIndexChange,
                 )
                 Text(
-                    text = String.format(Locale.US, "%.1fs", settings.delaySeconds),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.accentPrimary,
-                )
-            }
-            Slider(
-                value = settings.delaySeconds.coerceIn(1.0f, 10.0f),
-                onValueChange = onDelayChange,
-                valueRange = 1.0f..10.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = palette.accentPrimary,
-                    activeTrackColor = palette.accentPrimary,
-                    inactiveTrackColor = palette.surfaceElevated,
-                ),
-            )
-            Text(
-                text = "Aguarda entre 1.0s e 10.0s após cada postagem para evitar FloodWait.",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
-            )
-        }
-
-        // Filtros de Mídia
-        SettingsSectionCard(
-            title = "Filtros de Mídia",
-            icon = Icons.Rounded.FilterList,
-        ) {
-            SettingsSwitchRow("Texto", settings.includeText, onIncludeTextChange)
-            SettingsSwitchRow("Fotos", settings.includePhotos, onIncludePhotosChange)
-            SettingsSwitchRow("Vídeos", settings.includeVideos, onIncludeVideosChange)
-            SettingsSwitchRow("Áudios", settings.includeAudio, onIncludeAudioChange)
-            SettingsSwitchRow("Documentos", settings.includeDocuments, onIncludeDocumentsChange)
-        }
-
-        // Tratamento de Legenda
-        SettingsSectionCard(
-            title = "Tratamento de Legenda",
-            icon = Icons.Rounded.TextFields,
-        ) {
-            SettingsSwitchRow(
-                label = "Remover @menções e links",
-                checked = settings.stripMentionsAndLinks,
-                onCheckedChange = onStripMentionsChange,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = settings.customSignature,
-                onValueChange = onSignatureChange,
-                label = { Text("Assinatura ao final do post") },
-                placeholder = { Text("Opcional", color = palette.textSecondary) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    cursorColor = palette.accentPrimary,
-                    focusedBorderColor = palette.accentPrimary,
-                    unfocusedBorderColor = palette.borderSubtle,
-                    focusedContainerColor = palette.surfaceElevated,
-                    unfocusedContainerColor = palette.surfaceElevated,
-                    focusedLabelColor = palette.accentPrimary,
-                    unfocusedLabelColor = palette.textSecondary,
-                ),
-                shape = RoundedCornerShape(12.dp),
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        // Armazenamento
-        SettingsSectionCard(
-            title = "Armazenamento",
-            icon = Icons.Rounded.Storage,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Cache temporário em uso",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.textPrimary,
-                )
-                Text(
-                    text = String.format(Locale.US, "%.2f MB", cacheSizeMb),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = "Publica cabeçalho #código em cada bloco/tópico no destino e fixa uma mensagem-índice ao concluir.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                 )
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = onClearCache,
-                border = BorderStroke(1.dp, palette.accentPrimary),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
+        }
+
+        item(key = "cfg_cadence", contentType = "settings_card") {
+            SettingsSectionCard(
+                title = "Cadência Anti-Ban",
+                icon = Icons.Rounded.Speed,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteSweep,
-                    contentDescription = null,
-                    tint = palette.accentPrimary,
-                    modifier = Modifier.size(18.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Intervalo entre envios",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1fs", settings.delaySeconds),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.accentPrimary,
+                    )
+                }
+                Slider(
+                    value = settings.delaySeconds.coerceIn(1.0f, 10.0f),
+                    onValueChange = onDelayChange,
+                    valueRange = 1.0f..10.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accentPrimary,
+                        activeTrackColor = palette.accentPrimary,
+                        inactiveTrackColor = palette.surfaceElevated,
+                    ),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Limpar Cache Temporário",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.accentPrimary,
+                    text = "Aguarda entre 1.0s e 10.0s após cada postagem para evitar FloodWait.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        item(key = "cfg_filters", contentType = "settings_card") {
+            SettingsSectionCard(
+                title = "Filtros de Mídia",
+                icon = Icons.Rounded.FilterList,
+            ) {
+                SettingsSwitchRow("Texto", settings.includeText, onIncludeTextChange)
+                SettingsSwitchRow("Fotos", settings.includePhotos, onIncludePhotosChange)
+                SettingsSwitchRow("Vídeos", settings.includeVideos, onIncludeVideosChange)
+                SettingsSwitchRow("Áudios", settings.includeAudio, onIncludeAudioChange)
+                SettingsSwitchRow("Documentos", settings.includeDocuments, onIncludeDocumentsChange)
+            }
+        }
 
-        Text(
-            text = "TeleClone Homunculus • Versão 6.0 (V6)",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary.copy(alpha = 0.6f),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-        )
+        item(key = "cfg_captions", contentType = "settings_card") {
+            SettingsSectionCard(
+                title = "Tratamento de Legenda",
+                icon = Icons.Rounded.TextFields,
+            ) {
+                SettingsSwitchRow(
+                    label = "Remover @menções e links",
+                    checked = settings.stripMentionsAndLinks,
+                    onCheckedChange = onStripMentionsChange,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = settings.customSignature,
+                    onValueChange = onSignatureChange,
+                    label = { Text("Assinatura ao final do post") },
+                    placeholder = { Text("Opcional", color = palette.textSecondary) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accentPrimary,
+                        focusedBorderColor = palette.accentPrimary,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceElevated,
+                        focusedLabelColor = palette.accentPrimary,
+                        unfocusedLabelColor = palette.textSecondary,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        item(key = "cfg_storage", contentType = "settings_card") {
+            SettingsSectionCard(
+                title = "Armazenamento",
+                icon = Icons.Rounded.Storage,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Cache temporário em uso",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.2f MB", cacheSizeMb),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textSecondary,
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onClearCache,
+                    border = BorderStroke(1.dp, palette.accentPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = palette.accentPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Limpar Cache Temporário",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.accentPrimary,
+                    )
+                }
+            }
+        }
+
+        item(key = "cfg_version_footer", contentType = "footer") {
+            Text(
+                text = "TeleClone Homunculus • Versão 7.0 (V7)",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary.copy(alpha = 0.65f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 10.dp),
+            )
+        }
     }
 }
 
@@ -443,6 +458,7 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,

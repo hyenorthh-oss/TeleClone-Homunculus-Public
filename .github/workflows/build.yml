@@ -41,6 +41,9 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --stacktrace
+
       - name: Build debug APK
         run: ./gradlew assembleDebug
 
@@ -56,21 +59,18 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v6.0-homunculus
-          name: TeleClone Homunculus v6.0 (Versão V6)
+          tag_name: v7.0-homunculus
+          name: TeleClone Homunculus v7.0 (Versão V7)
           make_latest: true
           files: TeleClone-Homunculus.apk
           body: |
-            ## TeleClone Homunculus Edition v6.0 (V6)
+            ## TeleClone Homunculus Edition v7.0 (V7)
 
             Versão oficial de produção do **TeleClone Homunculus Edition** — clonador nativo de canais, fóruns e grupos do Telegram (**Kotlin + Jetpack Compose + TDLib MTProto**), compilado para execução autônoma lado a lado (`com.teleclone.app.homunculus`).
 
-            ### 🚀 Destaques da Versão V6
-            - **Dupla Identidade Visual Homunculus:** Alternância fluida entre as edições *Homunculus Dark* (fundo preto `#050505` nativo AMOLED) e *Homunculus Lilás* (`#EEE4F5`), com selos alquímicos, arte vetorial e animações de chama branca.
-            - **Backdrop Mangá Dinâmico:** Fundo ilustrado sutil em escala de cinza com transição suave (crossfade a cada 14s) sem interferir no conteúdo ou causar lentidão.
-            - **Modo Lote (Batch Mode):** Disparo em blocos ajustáveis com proteção anti-ban por *jitter* configurável, preservação estrita de álbuns (`mediaAlbumId`) e leitura antecipada assíncrona (*Prefetch IO*).
-            - **Suporte Completo a Tópicos de Fórum:** Mapeamento automático de canais e supergrupos fórum (`MessageTopicForum`), replicando hierarquia de tópicos no destino.
-            - **Reenvio de Conteúdo Protegido:** Fallback resiliente com buffer assíncrono para canais com restrição de encaminhamento (`CHAT_FORWARDS_RESTRICTED`).
-            - **Indexador com Códigos Curtos (#abc123):** Geração de marcadores de auditoria e fixação automática de índice consolidado no canal de destino.
-            - **Segundo Plano Resiliente com WakeLock:** `CloneForegroundService` otimizado para Android 14 (API 34) com `PARTIAL_WAKE_LOCK` persistente e notificação com ações rápidas de pausa e retomada.
-            - **Relatórios de Auditoria:** Exportação direta de relatórios detalhados de execução em formato `.txt` na pasta de Downloads do dispositivo.
+            ### Destaques da Versão V7
+            - **Motor Paginado Anti-Travamento para Canais Gigantes:** Processamento em streaming em lotes pequenos (50 a 100 mensagens por iteração usando `fromMessageId`), liberando cada lote da RAM logo após o envio.
+            - **Persistência de Checkpoint Local (Room):** Salvamento contínuo do último `messageId` clonado por par `(sourceChatId, targetChatId, topicId)`, permitindo retomar exatamente de onde parou sem duplicar.
+            - **Clonagem por Tópico Específico (Forum Topics):** Detecção automática de fóruns (`isForum`), seletor de tópico de origem (`GetForumTopicHistory`) e roteamento flexível no destino (Espelhar tópicos, Chat Geral ou tópico específico).
+            - **Interface Otimizada a 60 FPS:** `LazyColumn`/`LazyRow` virtualizadas com `key` e `contentType` estáveis, estados `@Immutable` + `derivedStateOf`, throttling de progresso (500ms / 10 msgs) e ShaderBrush em GPU sem emojis.
+            - **Suíte Completa de Testes:** Cobertura de paginação em streaming, checkpoint, isolamento por tópico, `FloodWait`/erros de rede e transições de estado do ViewModel.

@@ -19,6 +19,18 @@ interface CloneMessageDao {
     )
     suspend fun getPendingMessages(taskId: Long): List<CloneMessageEntity>
 
+    @Query(
+        "SELECT * FROM clone_messages WHERE taskId = :taskId AND status = '${CloneMessageStatus.PENDING}' " +
+            "AND messageId > :afterMessageId ORDER BY messageId ASC LIMIT :limit"
+    )
+    suspend fun getPendingMessagesPage(taskId: Long, afterMessageId: Long, limit: Int): List<CloneMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM clone_messages WHERE taskId = :taskId AND status = '${CloneMessageStatus.PENDING}'")
+    suspend fun countPending(taskId: Long): Int
+
+    @Query("SELECT COALESCE(MAX(messageId), 0) FROM clone_messages WHERE taskId = :taskId")
+    suspend fun getMaxMessageId(taskId: Long): Long
+
     @Query("SELECT * FROM clone_messages WHERE taskId = :taskId ORDER BY messageId ASC")
     suspend fun getAllForTask(taskId: Long): List<CloneMessageEntity>
 

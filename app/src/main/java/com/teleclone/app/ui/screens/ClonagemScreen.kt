@@ -1,8 +1,14 @@
 package com.teleclone.app.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,20 +28,26 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
@@ -59,7 +71,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,11 +95,14 @@ import coil.compose.AsyncImage
 import com.teleclone.app.data.model.BatchModeConfig
 import com.teleclone.app.data.model.BatchModeValidator
 import com.teleclone.app.data.model.BatchValidationResult
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneProgressState
 import com.teleclone.app.data.model.CloneTaskEntity
 import com.teleclone.app.data.model.CloneTaskStatus
 import com.teleclone.app.data.model.HomunculusVariant
 import com.teleclone.app.data.model.TelegramChatItem
+import com.teleclone.app.data.model.TopicSelectionState
+import com.teleclone.app.data.telegram.ForumTopicDescriptor
 import com.teleclone.app.data.telegram.RateMeter
 import com.teleclone.app.ui.homunculus.AlchemicalCard
 import com.teleclone.app.ui.homunculus.HomunculusHeader
@@ -110,6 +127,8 @@ fun ClonagemScreen(
     activeDbTask: CloneTaskEntity?,
     selectedSourceId: Long?,
     selectedTargetId: Long?,
+    topicState: TopicSelectionState,
+    activeCheckpoint: CloneCheckpointEntity?,
     batchConfig: BatchModeConfig,
     batchValidation: BatchValidationResult,
     generateCodeIndex: Boolean,
@@ -118,6 +137,11 @@ fun ClonagemScreen(
     onToggleVariant: () -> Unit,
     onSelectSource: (Long) -> Unit,
     onSelectTarget: (Long) -> Unit,
+    onSelectSourceTopic: (Long) -> Unit,
+    onSelectTargetTopic: (Long) -> Unit,
+    onRetrySourceTopics: () -> Unit,
+    onRetryTargetTopics: () -> Unit,
+    onClearCheckpoint: () -> Unit,
     onToggleBatchMode: () -> Unit,
     onBatchBlockSizeChange: (String) -> Unit,
     onBatchJitterMinChange: (String) -> Unit,
@@ -142,29 +166,51 @@ fun ClonagemScreen(
     var selectionMode by rememberSaveable { mutableStateOf(SelectionMode.SOURCE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
-    val selectedSource = remember(chats, selectedSourceId) {
-        selectedSourceId?.let { id -> chats.firstOrNull { it.id == id } }
+    val selectedSource by remember(chats, selectedSourceId) {
+        derivedStateOf { selectedSourceId?.let { id -> chats.firstOrNull { it.id == id } } }
     }
-    val selectedTarget = remember(chats, selectedTargetId) {
-        selectedTargetId?.let { id -> chats.firstOrNull { it.id == id } }
+    val selectedTarget by remember(chats, selectedTargetId) {
+        derivedStateOf { selectedTargetId?.let { id -> chats.firstOrNull { it.id == id } } }
     }
 
-    val displayedTask = serviceProgress.activeTask ?: activeDbTask
-    val isTaskBlocking = displayedTask != null &&
-        (CloneTaskStatus.isActiveOrRunning(displayedTask.status) ||
-            displayedTask.status == CloneTaskStatus.COMPLETED)
-
-    val visibleChats = remember(chats, selectionMode, searchQuery) {
-        val byPermission = if (selectionMode == SelectionMode.TARGET) {
-            chats.filter { it.canSendMessages }
-        } else {
-            chats
+    val displayedTask by remember(serviceProgress, activeDbTask) {
+        derivedStateOf { serviceProgress.activeTask ?: activeDbTask }
+    }
+    val isTaskBlocking by remember {
+        derivedStateOf {
+            val task = displayedTask
+            task != null && (CloneTaskStatus.isActiveOrRunning(task.status) ||
+                task.status == CloneTaskStatus.COMPLETED)
         }
-        val query = searchQuery.trim()
-        if (query.isEmpty()) {
-            byPermission
-        } else {
-            byPermission.filter { it.title.contains(query, ignoreCase = true) }
+    }
+
+    val visibleChats by remember(chats, selectionMode, searchQuery) {
+        derivedStateOf {
+            val byPermission = if (selectionMode == SelectionMode.TARGET) {
+                chats.filter { it.canSendMessages }
+            } else {
+                chats
+            }
+            val query = searchQuery.trim()
+            if (query.isEmpty()) {
+                byPermission
+            } else {
+                byPermission.filter { it.title.contains(query, ignoreCase = true) }
+            }
+        }
+    }
+
+    val canStart by remember(batchConfig, batchValidation) {
+        derivedStateOf {
+            val src = selectedSource
+            val tgt = selectedTarget
+            val hasValidPair = src != null && tgt != null && src.id != tgt.id
+            BatchModeValidator.canStartCloning(
+                hasValidSourceAndTarget = hasValidPair,
+                isTaskRunning = isTaskBlocking,
+                config = batchConfig,
+                validation = batchValidation,
+            )
         }
     }
 
@@ -258,124 +304,48 @@ fun ClonagemScreen(
             }
         }
 
-        if (!batchConfig.isBatchMode) {
-            // ==================== MODO PADRÃO ====================
-            if (displayedTask != null && displayedTask.status != CloneTaskStatus.ARCHIVED) {
-                ActiveOrCompletedPanel(
-                    task = displayedTask,
-                    progressState = serviceProgress,
-                    reportExportMessage = reportExportMessage,
-                    onPauseResume = {
-                        if (CloneTaskStatus.isActiveOrRunning(displayedTask.status)) {
-                            onPauseCloning(context)
-                        } else {
-                            onResumeCloning(context, displayedTask.id)
-                        }
-                    },
-                    onCancel = { onCancelCloning(context) },
-                    onAcknowledgeCompleted = { onAcknowledgeCompleted(context) },
-                    onSaveReport = { onSaveReport(context, displayedTask) },
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-            } else {
-                IdleRainbowStatusPanel(
-                    selectedSource = selectedSource,
-                    selectedTarget = selectedTarget,
-                    isLoading = isLoading,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            SourceTargetSelectorRow(
-                selectionMode = selectionMode,
-                onSelectMode = { selectionMode = it },
-            )
-
-            SelectedChatsConfirmationCard(
-                selectedSource = selectedSource,
-                selectedTarget = selectedTarget,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            CodeIndexOptionRow(
-                enabled = generateCodeIndex,
-                onToggle = onGenerateCodeIndexChange,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ChatSearchField(
-                searchQuery = searchQuery,
-                onSearchChange = { searchQuery = it },
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                ChatListContent(
-                    chats = chats,
-                    visibleChats = visibleChats,
-                    isLoading = isLoading,
-                    errorMessage = errorMessage,
-                    selectionMode = selectionMode,
-                    selectedSourceId = selectedSourceId,
-                    selectedTargetId = selectedTargetId,
-                    onRefreshChats = onRefreshChats,
-                    onChatClick = { item ->
-                        if (selectionMode == SelectionMode.SOURCE) {
-                            onSelectSource(item.id)
-                        } else {
-                            onSelectTarget(item.id)
-                        }
-                    },
-                )
-            }
-        } else {
-            // ==================== MODO LOTE AVANÇADO ====================
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 8.dp),
-            ) {
-                if (displayedTask != null && displayedTask.status != CloneTaskStatus.ARCHIVED) {
-                    item(key = "active_clone_panel", contentType = "panel") {
-                        ActiveOrCompletedPanel(
-                            task = displayedTask,
-                            progressState = serviceProgress,
-                            reportExportMessage = reportExportMessage,
-                            onPauseResume = {
-                                if (CloneTaskStatus.isActiveOrRunning(displayedTask.status)) {
-                                    onPauseCloning(context)
-                                } else {
-                                    onResumeCloning(context, displayedTask.id)
-                                }
-                            },
-                            onCancel = { onCancelCloning(context) },
-                            onAcknowledgeCompleted = { onAcknowledgeCompleted(context) },
-                            onSaveReport = { onSaveReport(context, displayedTask) },
-                        )
-                    }
-                } else {
-                    item(key = "idle_neon_status", contentType = "status_strip") {
-                        IdleRainbowStatusPanel(
-                            selectedSource = selectedSource,
-                            selectedTarget = selectedTarget,
-                            isLoading = isLoading,
-                        )
-                    }
+        // Unified 60fps virtualized LazyColumn for both Standard and Batch modes
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            val currentTask = displayedTask
+            if (currentTask != null && currentTask.status != CloneTaskStatus.ARCHIVED) {
+                item(key = "active_clone_panel", contentType = "panel") {
+                    ActiveOrCompletedPanel(
+                        task = currentTask,
+                        progressState = serviceProgress,
+                        reportExportMessage = reportExportMessage,
+                        onPauseResume = {
+                            if (CloneTaskStatus.isActiveOrRunning(currentTask.status)) {
+                                onPauseCloning(context)
+                            } else {
+                                onResumeCloning(context, currentTask.id)
+                            }
+                        },
+                        onCancel = { onCancelCloning(context) },
+                        onAcknowledgeCompleted = { onAcknowledgeCompleted(context) },
+                        onSaveReport = { onSaveReport(context, currentTask) },
+                    )
                 }
+            } else {
+                item(key = "idle_neon_status", contentType = "status_strip") {
+                    IdleRainbowStatusPanel(
+                        selectedSource = selectedSource,
+                        selectedTarget = selectedTarget,
+                        topicState = topicState,
+                        isLoading = isLoading,
+                    )
+                }
+            }
 
+            if (batchConfig.isBatchMode) {
                 item(key = "batch_risk_banner", contentType = "risk_banner") {
                     BatchRiskBannerCard()
                 }
-
                 item(key = "batch_config_card", contentType = "batch_config") {
                     BatchBlockJitterCard(
                         config = batchConfig,
@@ -385,7 +355,6 @@ fun ClonagemScreen(
                         onJitterMaxChange = onBatchJitterMaxChange,
                     )
                 }
-
                 item(key = "batch_protections_card", contentType = "batch_protections") {
                     BatchProtectionsCard(
                         config = batchConfig,
@@ -398,66 +367,88 @@ fun ClonagemScreen(
                         onRiskAcceptedChange = onBatchRiskAcceptedChange,
                     )
                 }
+            }
 
-                item(key = "batch_source_target_selector", contentType = "selector") {
-                    SourceTargetSelectorRow(
-                        selectionMode = selectionMode,
-                        onSelectMode = { selectionMode = it },
-                    )
-                }
-
-                if (selectedSource != null || selectedTarget != null) {
-                    item(key = "batch_selected_confirmation", contentType = "confirmation") {
-                        SelectedChatsConfirmationCard(
-                            selectedSource = selectedSource,
-                            selectedTarget = selectedTarget,
-                            addTopSpacer = false,
-                        )
-                    }
-                }
-
-                item(key = "batch_search_field", contentType = "search") {
-                    ChatSearchField(
-                        searchQuery = searchQuery,
-                        onSearchChange = { searchQuery = it },
-                    )
-                }
-
-                batchChatListItems(
-                    chats = chats,
-                    visibleChats = visibleChats,
-                    isLoading = isLoading,
-                    errorMessage = errorMessage,
+            item(key = "source_target_selector", contentType = "selector") {
+                SourceTargetSelectorRow(
                     selectionMode = selectionMode,
-                    selectedSourceId = selectedSourceId,
-                    selectedTargetId = selectedTargetId,
-                    onRefreshChats = onRefreshChats,
-                    onChatClick = { item ->
-                        if (selectionMode == SelectionMode.SOURCE) {
-                            onSelectSource(item.id)
-                        } else {
-                            onSelectTarget(item.id)
-                        }
-                    },
+                    onSelectMode = { selectionMode = it },
                 )
             }
+
+            if (selectedSource != null || selectedTarget != null) {
+                item(key = "selected_confirmation", contentType = "confirmation") {
+                    SelectedChatsConfirmationCard(
+                        selectedSource = selectedSource,
+                        selectedTarget = selectedTarget,
+                        topicState = topicState,
+                    )
+                }
+            }
+
+            // Forum topic selectors (Source and Target)
+            if (selectedSource?.isForum == true || selectedTarget?.isForum == true) {
+                item(key = "forum_topics_selector", contentType = "topic_selector") {
+                    ForumTopicsSelectorCard(
+                        selectedSource = selectedSource,
+                        selectedTarget = selectedTarget,
+                        topicState = topicState,
+                        onSelectSourceTopic = onSelectSourceTopic,
+                        onSelectTargetTopic = onSelectTargetTopic,
+                        onRetrySourceTopics = onRetrySourceTopics,
+                        onRetryTargetTopics = onRetryTargetTopics,
+                    )
+                }
+            }
+
+            // Saved checkpoint banner for (sourceChatId, targetChatId, sourceTopicId)
+            val cp = activeCheckpoint
+            if (!isTaskBlocking && cp != null && cp.lastClonedMessageId > 0L) {
+                item(key = "checkpoint_resume_banner", contentType = "checkpoint_banner") {
+                    CheckpointBannerCard(
+                        checkpoint = cp,
+                        onClearCheckpoint = onClearCheckpoint,
+                    )
+                }
+            }
+
+            if (!batchConfig.isBatchMode) {
+                item(key = "code_index_toggle", contentType = "toggle_row") {
+                    CodeIndexOptionRow(
+                        enabled = generateCodeIndex,
+                        onToggle = onGenerateCodeIndexChange,
+                    )
+                }
+            }
+
+            item(key = "chat_search_field", contentType = "search") {
+                ChatSearchField(
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                )
+            }
+
+            chatListItems(
+                chats = chats,
+                visibleChats = visibleChats,
+                isLoading = isLoading,
+                errorMessage = errorMessage,
+                selectionMode = selectionMode,
+                selectedSourceId = selectedSourceId,
+                selectedTargetId = selectedTargetId,
+                onRefreshChats = onRefreshChats,
+                onChatClick = { item ->
+                    if (selectionMode == SelectionMode.SOURCE) {
+                        onSelectSource(item.id)
+                    } else {
+                        onSelectTarget(item.id)
+                    }
+                },
+            )
         }
-
-        // Fixed full-width CTA button above bottom navigation bar
-        val hasValidPair = selectedSource != null &&
-            selectedTarget != null &&
-            selectedSource.id != selectedTarget.id
-
-        val canStart = BatchModeValidator.canStartCloning(
-            hasValidSourceAndTarget = hasValidPair,
-            isTaskRunning = isTaskBlocking,
-            config = batchConfig,
-            validation = batchValidation,
-        )
 
         val ctaColor = palette.accentDeep
 
-        // Solid clean CTA button with zero overlapping corner fillets
         Button(
             onClick = {
                 val src = selectedSource
@@ -483,10 +474,12 @@ fun ClonagemScreen(
                 text = when {
                     displayedTask?.status == CloneTaskStatus.COMPLETED -> "Clique em Concluído acima"
                     isTaskBlocking -> "Clonagem em andamento"
+                    activeCheckpoint != null && activeCheckpoint.lastClonedMessageId > 0L ->
+                        "Retomar do Checkpoint"
                     else -> "Começar Clonagem"
                 },
                 style = MaterialTheme.typography.labelLarge,
-                color = palette.onAccent,
+                color = if (canStart) palette.onAccent else palette.textSecondary,
                 fontWeight = FontWeight.ExtraBold,
             )
         }
@@ -497,14 +490,20 @@ fun ClonagemScreen(
 private fun IdleRainbowStatusPanel(
     selectedSource: TelegramChatItem?,
     selectedTarget: TelegramChatItem?,
+    topicState: TopicSelectionState,
     isLoading: Boolean,
 ) {
+    val topicSuffix = if (selectedSource?.isForum == true && topicState.selectedSourceTopicId > 0L) {
+        " [${topicState.selectedSourceTopicTitle}]"
+    } else {
+        ""
+    }
     val statusSummary = when {
         isLoading -> "SINCRONIZANDO CANAIS VIA MTPROTO..."
         selectedSource != null && selectedTarget != null && selectedSource.id == selectedTarget.id ->
             "SELECIONE ORIGEM E DESTINO DIFERENTES"
         selectedSource != null && selectedTarget != null ->
-            "PRONTO: ${selectedSource.title} \u2192 ${selectedTarget.title}"
+            "PRONTO: ${selectedSource.title}$topicSuffix -> ${selectedTarget.title}"
         selectedSource != null ->
             "ORIGEM DEFINIDA • ESCOLHA O DESTINO"
         selectedTarget != null ->
@@ -518,6 +517,345 @@ private fun IdleRainbowStatusPanel(
         fireAlpha = 0.28f,
         textStyle = MaterialTheme.typography.labelLarge,
     )
+}
+
+@Composable
+private fun ForumTopicsSelectorCard(
+    selectedSource: TelegramChatItem?,
+    selectedTarget: TelegramChatItem?,
+    topicState: TopicSelectionState,
+    onSelectSourceTopic: (Long) -> Unit,
+    onSelectTargetTopic: (Long) -> Unit,
+    onRetrySourceTopics: () -> Unit,
+    onRetryTargetTopics: () -> Unit,
+) {
+    val palette = LocalHomunculusPalette.current
+    AlchemicalCard(
+        cornerRadius = 8.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(220)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = palette.accentPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Tópicos de Fórum",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textPrimary,
+                )
+            }
+
+            AnimatedVisibility(
+                visible = selectedSource?.isForum == true,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Tópico de Origem",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textSecondary,
+                    )
+                    when {
+                        topicState.isLoadingSourceTopics -> {
+                            TopicLoadingRow("Carregando tópicos da origem...")
+                        }
+                        !topicState.sourceTopicsError.isNullOrBlank() -> {
+                            TopicErrorRow(
+                                message = topicState.sourceTopicsError,
+                                onRetry = onRetrySourceTopics,
+                            )
+                        }
+                        else -> {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                item(key = "src_all_topics", contentType = "topic_chip") {
+                                    TopicChip(
+                                        label = "Todos os tópicos",
+                                        selected = topicState.selectedSourceTopicId == ForumTopicDescriptor.ALL_TOPICS_ID,
+                                        accentDotColor = null,
+                                        onClick = { onSelectSourceTopic(ForumTopicDescriptor.ALL_TOPICS_ID) },
+                                    )
+                                }
+                                items(
+                                    items = topicState.sourceTopics,
+                                    key = { "src_topic_${it.threadId}" },
+                                    contentType = { "topic_chip" },
+                                ) { topic ->
+                                    val dotColor = if (topic.iconColor != 0) Color(topic.iconColor or 0xFF000000.toInt()) else null
+                                    TopicChip(
+                                        label = topic.name.ifBlank { "Tópico #${topic.threadId}" },
+                                        selected = topicState.selectedSourceTopicId == topic.threadId,
+                                        accentDotColor = dotColor,
+                                        onClick = { onSelectSourceTopic(topic.threadId) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = selectedTarget?.isForum == true,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Destino no Fórum",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textSecondary,
+                    )
+                    when {
+                        topicState.isLoadingTargetTopics -> {
+                            TopicLoadingRow("Carregando tópicos do destino...")
+                        }
+                        !topicState.targetTopicsError.isNullOrBlank() -> {
+                            TopicErrorRow(
+                                message = topicState.targetTopicsError,
+                                onRetry = onRetryTargetTopics,
+                            )
+                        }
+                        else -> {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                item(key = "tgt_auto_mirror", contentType = "target_topic_chip") {
+                                    TopicChip(
+                                        label = "Espelhar tópicos",
+                                        selected = topicState.selectedTargetTopicId == ForumTopicDescriptor.TARGET_AUTO_MIRROR_ID,
+                                        accentDotColor = null,
+                                        onClick = { onSelectTargetTopic(ForumTopicDescriptor.TARGET_AUTO_MIRROR_ID) },
+                                    )
+                                }
+                                item(key = "tgt_general_chat", contentType = "target_topic_chip") {
+                                    TopicChip(
+                                        label = "Chat Geral",
+                                        selected = topicState.selectedTargetTopicId == ForumTopicDescriptor.TARGET_GENERAL_CHAT_ID,
+                                        accentDotColor = null,
+                                        onClick = { onSelectTargetTopic(ForumTopicDescriptor.TARGET_GENERAL_CHAT_ID) },
+                                    )
+                                }
+                                items(
+                                    items = topicState.targetTopics,
+                                    key = { "tgt_topic_${it.threadId}" },
+                                    contentType = { "target_topic_chip" },
+                                ) { topic ->
+                                    val dotColor = if (topic.iconColor != 0) Color(topic.iconColor or 0xFF000000.toInt()) else null
+                                    TopicChip(
+                                        label = topic.name.ifBlank { "Tópico #${topic.threadId}" },
+                                        selected = topicState.selectedTargetTopicId == topic.threadId,
+                                        accentDotColor = dotColor,
+                                        onClick = { onSelectTargetTopic(topic.threadId) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectedTarget != null && !selectedTarget.isForum) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Destino padrão: Chat Geral (sem tópicos)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopicChip(
+    label: String,
+    selected: Boolean,
+    accentDotColor: Color?,
+    onClick: () -> Unit,
+) {
+    val palette = LocalHomunculusPalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) palette.accentContainer else palette.surfaceElevated)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) palette.accentPrimary else palette.borderSubtle,
+                shape = RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (accentDotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentDotColor),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) palette.accentPrimary else palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TopicLoadingRow(label: String) {
+    val palette = LocalHomunculusPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 4.dp),
+    ) {
+        CircularProgressIndicator(
+            color = palette.accentPrimary,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.textSecondary,
+        )
+    }
+}
+
+@Composable
+private fun TopicErrorRow(
+    message: String,
+    onRetry: () -> Unit,
+) {
+    val palette = LocalHomunculusPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = palette.danger,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onClick = onRetry) {
+            Text(
+                text = "Tentar novamente",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.accentPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CheckpointBannerCard(
+    checkpoint: CloneCheckpointEntity,
+    onClearCheckpoint: () -> Unit,
+) {
+    val palette = LocalHomunculusPalette.current
+    AlchemicalCard(
+        borderColor = palette.statusSuccess.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BookmarkAdded,
+                    contentDescription = null,
+                    tint = palette.statusSuccess,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "Checkpoint ativo (msg #${checkpoint.lastClonedMessageId})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${checkpoint.totalClonedSoFar} enviadas • retomará sem duplicar",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            TextButton(onClick = onClearCheckpoint) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = palette.accentPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Zerar",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accentPrimary,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -585,30 +923,32 @@ private fun ActiveOrCompletedPanel(
     onAcknowledgeCompleted: () -> Unit,
     onSaveReport: () -> Unit,
 ) {
-    if (task.status == CloneTaskStatus.COMPLETED) {
-        CompletedSummaryPanel(
-            task = task,
-            reportExportMessage = reportExportMessage,
-            onAcknowledgeCompleted = onAcknowledgeCompleted,
-            onSaveReport = onSaveReport,
-        )
-    } else {
-        ActiveClonePanel(
-            task = task,
-            progressState = progressState,
-            statusText = progressState.statusMessage.ifBlank {
-                when (task.status) {
-                    CloneTaskStatus.SCANNING -> "Contabilizando arquivos e tópicos do canal de origem..."
-                    CloneTaskStatus.VERIFYING -> "Verificando integridade e repescando faltantes..."
-                    CloneTaskStatus.PAUSED -> "Clonagem pausada"
-                    CloneTaskStatus.ERROR -> task.lastFailureReason.ifBlank { "Erro durante a clonagem" }
-                    else -> "Sincronizando..."
-                }
-            },
-            isFloodWait = progressState.floodWaitSeconds != null,
-            onPauseResume = onPauseResume,
-            onCancel = onCancel,
-        )
+    Box(modifier = Modifier.animateContentSize(animationSpec = tween(220))) {
+        if (task.status == CloneTaskStatus.COMPLETED) {
+            CompletedSummaryPanel(
+                task = task,
+                reportExportMessage = reportExportMessage,
+                onAcknowledgeCompleted = onAcknowledgeCompleted,
+                onSaveReport = onSaveReport,
+            )
+        } else {
+            ActiveClonePanel(
+                task = task,
+                progressState = progressState,
+                statusText = progressState.statusMessage.ifBlank {
+                    when (task.status) {
+                        CloneTaskStatus.SCANNING -> "Preparando tópicos e retomada por checkpoint..."
+                        CloneTaskStatus.VERIFYING -> "Verificando integridade e repescando faltantes..."
+                        CloneTaskStatus.PAUSED -> "Clonagem pausada"
+                        CloneTaskStatus.ERROR -> task.lastFailureReason.ifBlank { "Erro durante a clonagem" }
+                        else -> "Sincronizando em lotes paginados..."
+                    }
+                },
+                isFloodWait = progressState.floodWaitSeconds != null,
+                onPauseResume = onPauseResume,
+                onCancel = onCancel,
+            )
+        }
     }
 }
 
@@ -690,7 +1030,7 @@ private fun CompletedSummaryPanel(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            SummaryMetricRow("Total contabilizado na origem", totalInOrigin.toString(), palette.statusBoxTextPrimary)
+            SummaryMetricRow("Total processado na origem", totalInOrigin.toString(), palette.statusBoxTextPrimary)
             SummaryMetricRow("Entregues e confirmados", task.clonedCount.toString(), palette.statusBoxSuccess)
             SummaryMetricRow("Ignorados por filtro", task.filteredSkippedCount.toString(), palette.statusBoxTextSecondary)
             SummaryMetricRow(
@@ -698,7 +1038,13 @@ private fun CompletedSummaryPanel(
                 task.failedPermanentCount.toString(),
                 if (task.failedPermanentCount > 0) palette.statusBoxDanger else palette.statusBoxTextSecondary,
             )
-            if (task.topicCount > 0) {
+            if (task.sourceTopicId > 0L) {
+                SummaryMetricRow(
+                    "Tópico de origem",
+                    task.sourceTopicTitle.ifBlank { "#${task.sourceTopicId}" },
+                    palette.statusNeonAccent,
+                )
+            } else if (task.topicCount > 0) {
                 SummaryMetricRow("Tópicos mapeados", task.topicCount.toString(), palette.statusNeonAccent)
             }
             if (task.generatedCodesSummary.isNotBlank()) {
@@ -844,16 +1190,14 @@ private fun SourceTargetSelectorRow(
 private fun SelectedChatsConfirmationCard(
     selectedSource: TelegramChatItem?,
     selectedTarget: TelegramChatItem?,
-    addTopSpacer: Boolean = true,
+    topicState: TopicSelectionState,
 ) {
-    val palette = LocalHomunculusPalette.current
     if (selectedSource == null && selectedTarget == null) return
-    if (addTopSpacer) {
-        Spacer(modifier = Modifier.height(10.dp))
-    }
     AlchemicalCard(
         cornerRadius = 8.dp,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(180)),
     ) {
         Column(
             modifier = Modifier
@@ -862,14 +1206,28 @@ private fun SelectedChatsConfirmationCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             selectedSource?.let { src ->
+                val suffix = if (src.isForum) {
+                    if (topicState.selectedSourceTopicId > 0L) " • ${topicState.selectedSourceTopicTitle}" else " • Todos os tópicos"
+                } else {
+                    ""
+                }
                 SelectionConfirmationRow(
-                    label = "${src.title} (Selecionado)",
+                    label = "${src.title}$suffix",
                     role = "ORIGEM",
                 )
             }
             selectedTarget?.let { tgt ->
+                val suffix = if (tgt.isForum) {
+                    when {
+                        topicState.selectedTargetTopicId == ForumTopicDescriptor.TARGET_GENERAL_CHAT_ID -> " • Chat Geral"
+                        topicState.selectedTargetTopicId > 0L -> " • ${topicState.selectedTargetTopicTitle}"
+                        else -> " • Espelhar tópicos"
+                    }
+                } else {
+                    ""
+                }
                 SelectionConfirmationRow(
-                    label = "${tgt.title} (Selecionado)",
+                    label = "${tgt.title}$suffix",
                     role = "DESTINO",
                 )
             }
@@ -886,7 +1244,7 @@ private fun ChatSearchField(
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onSearchChange,
-        placeholder = { Text("Buscar...", color = palette.textSecondary) },
+        placeholder = { Text("Buscar canal ou grupo...", color = palette.textSecondary) },
         leadingIcon = {
             Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.textSecondary)
         },
@@ -912,83 +1270,7 @@ private fun ChatSearchField(
     )
 }
 
-@Composable
-private fun ChatListContent(
-    chats: List<TelegramChatItem>,
-    visibleChats: List<TelegramChatItem>,
-    isLoading: Boolean,
-    errorMessage: String?,
-    selectionMode: SelectionMode,
-    selectedSourceId: Long?,
-    selectedTargetId: Long?,
-    onRefreshChats: () -> Unit,
-    onChatClick: (TelegramChatItem) -> Unit,
-) {
-    val palette = LocalHomunculusPalette.current
-    when {
-        isLoading && chats.isEmpty() -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = palette.accentPrimary)
-            }
-        }
-        !errorMessage.isNullOrBlank() && chats.isEmpty() -> {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.danger,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(onClick = onRefreshChats) {
-                    Text("Tentar novamente", color = palette.textPrimary)
-                }
-            }
-        }
-        visibleChats.isEmpty() -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (selectionMode == SelectionMode.TARGET) {
-                        "Nenhum canal ou grupo com permissão de envio"
-                    } else {
-                        "Nenhum chat encontrado"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
-                )
-            }
-        }
-        else -> {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                items(
-                    items = visibleChats,
-                    key = { it.id },
-                    contentType = { "chat_row" },
-                ) { item ->
-                    val isSelected = if (selectionMode == SelectionMode.SOURCE) {
-                        selectedSourceId == item.id
-                    } else {
-                        selectedTargetId == item.id
-                    }
-                    VisualChatRow(
-                        item = item,
-                        isSelected = isSelected,
-                        onClick = { onChatClick(item) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun LazyListScope.batchChatListItems(
+private fun LazyListScope.chatListItems(
     chats: List<TelegramChatItem>,
     visibleChats: List<TelegramChatItem>,
     isLoading: Boolean,
@@ -1001,7 +1283,7 @@ private fun LazyListScope.batchChatListItems(
 ) {
     when {
         isLoading && chats.isEmpty() -> {
-            item(key = "batch_chats_loading", contentType = "state") {
+            item(key = "chats_loading_state", contentType = "state") {
                 val palette = LocalHomunculusPalette.current
                 Box(
                     modifier = Modifier
@@ -1014,7 +1296,7 @@ private fun LazyListScope.batchChatListItems(
             }
         }
         !errorMessage.isNullOrBlank() && chats.isEmpty() -> {
-            item(key = "batch_chats_error", contentType = "state") {
+            item(key = "chats_error_state", contentType = "state") {
                 val palette = LocalHomunculusPalette.current
                 Column(
                     modifier = Modifier
@@ -1035,7 +1317,7 @@ private fun LazyListScope.batchChatListItems(
             }
         }
         visibleChats.isEmpty() -> {
-            item(key = "batch_chats_empty", contentType = "state") {
+            item(key = "chats_empty_state", contentType = "state") {
                 val palette = LocalHomunculusPalette.current
                 Box(
                     modifier = Modifier
@@ -1058,7 +1340,7 @@ private fun LazyListScope.batchChatListItems(
         else -> {
             items(
                 items = visibleChats,
-                key = { "batch_chat_${it.id}" },
+                key = { "chat_item_${it.id}" },
                 contentType = { "chat_row" },
             ) { item ->
                 val isSelected = if (selectionMode == SelectionMode.SOURCE) {
@@ -1510,13 +1792,40 @@ private fun VisualChatRow(
         Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.isForum) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.accentContainer)
+                            .border(1.dp, palette.accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forum,
+                            contentDescription = null,
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "FÓRUM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accentPrimary,
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
             val subtitleText = when {
                 item.memberCount > 2 -> "${item.memberCount} membros"
@@ -1562,10 +1871,14 @@ private fun ActiveClonePanel(
     val palette = LocalHomunculusPalette.current
     val isActive = CloneTaskStatus.isActiveOrRunning(task.status)
     val isScanning = task.status == CloneTaskStatus.SCANNING
-    val progress = if (task.totalMessagesEstimate > 0) {
-        (task.clonedCount.toFloat() / task.totalMessagesEstimate.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
+    val progress by remember(task.clonedCount, task.totalMessagesEstimate) {
+        derivedStateOf {
+            if (task.totalMessagesEstimate > 0) {
+                (task.clonedCount.toFloat() / task.totalMessagesEstimate.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        }
     }
 
     val rateMinText = String.format(Locale.US, "%.1f", progressState.messagesPerMinute)
@@ -1608,6 +1921,17 @@ private fun ActiveClonePanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+
+        if (task.sourceTopicId > 0L) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Tópico: ${task.sourceTopicTitle.ifBlank { "#${task.sourceTopicId}" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.statusNeonAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -1657,7 +1981,7 @@ private fun ActiveClonePanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val counterLabel = when {
-                isScanning -> "Pré-scan"
+                isScanning -> "Preparando"
                 task.totalMessagesEstimate > 0 -> "${task.clonedCount} / ${task.totalMessagesEstimate} msgs"
                 else -> "${task.clonedCount} msgs"
             }

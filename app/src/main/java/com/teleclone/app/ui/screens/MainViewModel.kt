@@ -11,6 +11,7 @@ import com.teleclone.app.data.model.AuthState
 import com.teleclone.app.data.model.BatchModeConfig
 import com.teleclone.app.data.model.BatchModeValidator
 import com.teleclone.app.data.model.BatchValidationResult
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneProgressState
 import com.teleclone.app.data.model.CloneSettings
 import com.teleclone.app.data.model.CloneTaskEntity
@@ -19,28 +20,42 @@ import com.teleclone.app.data.model.HomunculusAppearance
 import com.teleclone.app.data.model.HomunculusBackdropMode
 import com.teleclone.app.data.model.HomunculusVariant
 import com.teleclone.app.data.model.TelegramChatItem
+import com.teleclone.app.data.model.TopicSelectionState
 import com.teleclone.app.data.model.UserProfile
 import com.teleclone.app.data.telegram.TdLibManager
 import com.teleclone.app.service.CloneForegroundService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
     private val dao = database.cloneTaskDao()
     private val messageDao = database.cloneMessageDao()
+    private val checkpointDao = database.cloneCheckpointDao()
     private val settingsDataStore = SettingsDataStore(application)
+
+    private val selectionCoordinator = CloneSelectionCoordinator(
+        scope = viewModelScope,
+        ioDispatcher = Dispatchers.IO,
+        defaultDispatcher = Dispatchers.Default,
+        loadTopicsFn = { chatId, forceRefresh ->
+            TdLibManager.loadForumTopics(chatId, forceRefresh = forceRefresh)
+        },
+    )
 
     val authState: StateFlow<AuthState> = TdLibManager.authState
 
@@ -62,23 +77,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val serviceProgress: StateFlow<CloneProgressState> = CloneForegroundService.progressState
 
-    private val _batchModeConfig = MutableStateFlow(BatchModeConfig())
-    val batchModeConfig: StateFlow<BatchModeConfig> = _batchModeConfig.asStateFlow()
+    val batchModeConfig: StateFlow<BatchModeConfig> = selectionCoordinator.batchModeConfig
+    val batchValidation: StateFlow<BatchValidationResult> = selectionCoordinator.batchValidation
+    val selectedSourceId: StateFlow<Long?> = selectionCoordinator.selectedSourceId
+    val selectedTargetId: StateFlow<Long?> = selectionCoordinator.selectedTargetId
+    val topicSelectionState: StateFlow<TopicSelectionState> = selectionCoordinator.topicState
 
-    val batchValidation: StateFlow<BatchValidationResult> = _batchModeConfig
-        .map { BatchModeValidator.validate(it) }
-        .flowOn(Dispatchers.Default)
-        .stateIn(
-            viewModelScope,
-            SharingStarted.Eagerly,
-            BatchModeValidator.validate(BatchModeConfig()),
-        )
-
-    private val _selectedSourceId = MutableStateFlow<Long?>(null)
-    val selectedSourceId: StateFlow<Long?> = _selectedSourceId.asStateFlow()
-
-    private val _selectedTargetId = MutableStateFlow<Long?>(null)
-    val selectedTargetId: StateFlow<Long?> = _selectedTargetId.asStateFlow()
+    val selectedPairCheckpoint: StateFlow<CloneCheckpointEntity?> = combine(
+        selectedSourceId,
+        selectedTargetId,
+        topicSelectionState,
+    ) { srcId, tgtId, topicState ->
+        Triple(srcId, tgtId, topicState.selectedSourceTopicId)
+    }.flatMapLatest { (srcId, tgtId, topicId) ->
+        if (srcId != null && tgtId != null && srcId != tgtId) {
+            checkpointDao.observeCheckpoint(srcId, tgtId, topicId)
+        } else {
+            flowOf(null)
+        }
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _chats = MutableStateFlow<List<TelegramChatItem>>(emptyList())
     val chats: StateFlow<List<TelegramChatItem>> = _chats.asStateFlow()
@@ -133,51 +151,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSourceChat(chatId: Long) {
-        _selectedSourceId.value = chatId
+        val item = _chats.value.firstOrNull { it.id == chatId }
+        selectionCoordinator.selectSourceChat(item)
     }
 
     fun selectTargetChat(chatId: Long) {
-        _selectedTargetId.value = chatId
+        val item = _chats.value.firstOrNull { it.id == chatId }
+        selectionCoordinator.selectTargetChat(item)
     }
 
-    fun toggleBatchMode() {
-        _batchModeConfig.update { it.copy(isBatchMode = !it.isBatchMode) }
+    fun selectSourceTopic(topicId: Long) {
+        selectionCoordinator.selectSourceTopic(topicId)
     }
 
-    fun updateBatchBlockSize(text: String) {
-        val filtered = text.filter { it.isDigit() }
-        _batchModeConfig.update { it.copy(blockSizeText = filtered) }
+    fun selectTargetTopic(topicId: Long) {
+        selectionCoordinator.selectTargetTopic(topicId)
     }
 
-    fun updateBatchJitterMin(text: String) {
-        val filtered = text.filter { it.isDigit() || it == '.' || it == ',' }
-        _batchModeConfig.update { it.copy(jitterMinText = filtered) }
+    fun retryLoadSourceTopics() {
+        selectionCoordinator.retryLoadSourceTopics()
     }
 
-    fun updateBatchJitterMax(text: String) {
-        val filtered = text.filter { it.isDigit() || it == '.' || it == ',' }
-        _batchModeConfig.update { it.copy(jitterMaxText = filtered) }
+    fun retryLoadTargetTopics() {
+        selectionCoordinator.retryLoadTargetTopics()
     }
 
-    fun updateBatchAutoPauseFloodWait(enabled: Boolean) {
-        _batchModeConfig.update { it.copy(autoPauseFloodWait = enabled) }
+    fun clearSelectedCheckpoint() {
+        val srcId = selectedSourceId.value ?: return
+        val tgtId = selectedTargetId.value ?: return
+        val topicId = topicSelectionState.value.selectedSourceTopicId
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpointDao.clearCheckpoint(srcId, tgtId, topicId)
+        }
     }
 
-    fun updateBatchVariableJitter(enabled: Boolean) {
-        _batchModeConfig.update { it.copy(variableJitterEnabled = enabled) }
-    }
+    fun toggleBatchMode() = selectionCoordinator.toggleBatchMode()
 
-    fun updateBatchPreserveAlbumIntegrity(enabled: Boolean) {
-        _batchModeConfig.update { it.copy(preserveAlbumIntegrity = enabled) }
-    }
+    fun updateBatchBlockSize(text: String) = selectionCoordinator.updateBatchBlockSize(text)
 
-    fun updateBatchRiskAccepted(accepted: Boolean) {
-        _batchModeConfig.update { it.copy(riskAccepted = accepted) }
-    }
+    fun updateBatchJitterMin(text: String) = selectionCoordinator.updateBatchJitterMin(text)
 
-    fun updateBatchPrefetchEnabled(enabled: Boolean) {
-        _batchModeConfig.update { it.copy(prefetchEnabled = enabled) }
-    }
+    fun updateBatchJitterMax(text: String) = selectionCoordinator.updateBatchJitterMax(text)
+
+    fun updateBatchAutoPauseFloodWait(enabled: Boolean) =
+        selectionCoordinator.updateBatchAutoPauseFloodWait(enabled)
+
+    fun updateBatchVariableJitter(enabled: Boolean) =
+        selectionCoordinator.updateBatchVariableJitter(enabled)
+
+    fun updateBatchPreserveAlbumIntegrity(enabled: Boolean) =
+        selectionCoordinator.updateBatchPreserveAlbumIntegrity(enabled)
+
+    fun updateBatchRiskAccepted(accepted: Boolean) =
+        selectionCoordinator.updateBatchRiskAccepted(accepted)
+
+    fun updateBatchPrefetchEnabled(enabled: Boolean) =
+        selectionCoordinator.updateBatchPrefetchEnabled(enabled)
 
     fun submitApiCredentials(apiIdText: String, apiHash: String) {
         val parsedId = apiIdText.trim().toIntOrNull()
@@ -282,8 +311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _chats.value = emptyList()
             _userProfile.value = null
-            _selectedSourceId.value = null
-            _selectedTargetId.value = null
+            selectionCoordinator.resetSelections()
         }
     }
 
@@ -300,7 +328,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (source.id == target.id) return
 
-            val config = _batchModeConfig.value
+            val config = batchModeConfig.value
             val validation = BatchModeValidator.validate(config)
             if (!BatchModeValidator.canStartCloning(
                     hasValidSourceAndTarget = true,
@@ -311,6 +339,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 return
             }
+
+            val topicState = topicSelectionState.value
+            val sourceTopicId = if (source.isForum) topicState.selectedSourceTopicId else 0L
+            val sourceTopicTitle = if (source.isForum) topicState.selectedSourceTopicTitle else ""
+            val targetTopicId = if (target.isForum) topicState.selectedTargetTopicId else 0L
+            val targetTopicTitle = if (target.isForum) topicState.selectedTargetTopicTitle else ""
 
             val generateCodes = cloneSettings.value.generateCodeIndex
             if (config.isBatchMode) {
@@ -329,6 +363,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     preserveAlbumIntegrity = config.preserveAlbumIntegrity,
                     prefetchEnabled = config.prefetchEnabled,
                     generateCodeIndex = generateCodes,
+                    sourceTopicId = sourceTopicId,
+                    sourceTopicTitle = sourceTopicTitle,
+                    targetTopicId = targetTopicId,
+                    targetTopicTitle = targetTopicTitle,
                 )
             } else {
                 CloneForegroundService.startCloning(
@@ -339,6 +377,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetTitle = target.title,
                     isBatchMode = false,
                     generateCodeIndex = generateCodes,
+                    sourceTopicId = sourceTopicId,
+                    sourceTopicTitle = sourceTopicTitle,
+                    targetTopicId = targetTopicId,
+                    targetTopicTitle = targetTopicTitle,
                 )
             }
         } finally {
@@ -358,8 +400,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelCloning(context: Context) {
+        val activeFromService = serviceProgress.value.activeTask
+        if (activeFromService != null) {
+            // Let CloneForegroundService cancel its job first and clean up atomically
+            CloneForegroundService.cancelCloning(context)
+            return
+        }
         viewModelScope.launch {
-            val task = serviceProgress.value.activeTask ?: activeDbTask.value
+            val task = activeDbTask.value
             if (task != null) {
                 withContext(Dispatchers.IO) {
                     messageDao.deleteForTask(task.id)

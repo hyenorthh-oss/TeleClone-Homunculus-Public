@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import com.teleclone.app.MainActivity
 import com.teleclone.app.data.local.AppDatabase
 import com.teleclone.app.data.local.SettingsDataStore
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneMessageEntity
 import com.teleclone.app.data.model.CloneProgressState
 import com.teleclone.app.data.model.CloneTaskEntity
@@ -50,6 +51,9 @@ class CloneForegroundService : Service() {
 
     @Volatile
     private var lastProgressDispatchMs: Long = 0L
+
+    @Volatile
+    private var lastDispatchedClonedCount: Int = -1
 
     @Volatile
     private var latestRateSnapshot: RateSnapshot = RateSnapshot(0.0, 0.0, null)
@@ -87,6 +91,10 @@ class CloneForegroundService : Service() {
                 val preserveAlbumIntegrity = intent.getBooleanExtra(EXTRA_PRESERVE_ALBUM_INTEGRITY, true)
                 val prefetchEnabled = intent.getBooleanExtra(EXTRA_PREFETCH_ENABLED, false)
                 val generateCodeIndex = intent.getBooleanExtra(EXTRA_GENERATE_CODE_INDEX, false)
+                val sourceTopicId = intent.getLongExtra(EXTRA_SOURCE_TOPIC_ID, 0L)
+                val sourceTopicTitle = intent.getStringExtra(EXTRA_SOURCE_TOPIC_TITLE).orEmpty()
+                val targetTopicId = intent.getLongExtra(EXTRA_TARGET_TOPIC_ID, 0L)
+                val targetTopicTitle = intent.getStringExtra(EXTRA_TARGET_TOPIC_TITLE).orEmpty()
 
                 startForegroundCompat(
                     buildNotification(
@@ -94,7 +102,7 @@ class CloneForegroundService : Service() {
                         targetTitle = targetTitle,
                         cloned = 0,
                         total = 0,
-                        statusText = "Contabilizando arquivos e tópicos do canal de origem...",
+                        statusText = "Preparando clonagem em lotes paginados...",
                         isPaused = false,
                         isCompleted = false,
                     )
@@ -112,6 +120,10 @@ class CloneForegroundService : Service() {
                     preserveAlbumIntegrity = preserveAlbumIntegrity,
                     prefetchEnabled = prefetchEnabled,
                     generateCodeIndex = generateCodeIndex,
+                    sourceTopicId = sourceTopicId,
+                    sourceTopicTitle = sourceTopicTitle,
+                    targetTopicId = targetTopicId,
+                    targetTopicTitle = targetTopicTitle,
                 )
             }
             ACTION_PAUSE -> {
@@ -196,8 +208,14 @@ class CloneForegroundService : Service() {
         preserveAlbumIntegrity: Boolean,
         prefetchEnabled: Boolean,
         generateCodeIndex: Boolean,
+        sourceTopicId: Long,
+        sourceTopicTitle: String,
+        targetTopicId: Long,
+        targetTopicTitle: String,
     ) {
         cloneJob?.cancel()
+        lastDispatchedClonedCount = -1
+        lastProgressDispatchMs = 0L
         acquireWakeLock()
         cloneJob = serviceScope.launch {
             val dao = database.cloneTaskDao()
@@ -218,6 +236,10 @@ class CloneForegroundService : Service() {
                     preserveAlbumIntegrity = preserveAlbumIntegrity,
                     prefetchEnabled = prefetchEnabled,
                     generateCodeIndex = generateCodeIndex,
+                    sourceTopicId = sourceTopicId,
+                    sourceTopicTitle = sourceTopicTitle,
+                    targetTopicId = targetTopicId,
+                    targetTopicTitle = targetTopicTitle,
                 )
             } else {
                 createNewTask(
@@ -232,6 +254,10 @@ class CloneForegroundService : Service() {
                     preserveAlbumIntegrity = preserveAlbumIntegrity,
                     prefetchEnabled = prefetchEnabled,
                     generateCodeIndex = generateCodeIndex,
+                    sourceTopicId = sourceTopicId,
+                    sourceTopicTitle = sourceTopicTitle,
+                    targetTopicId = targetTopicId,
+                    targetTopicTitle = targetTopicTitle,
                 )
             }
 
@@ -251,6 +277,10 @@ class CloneForegroundService : Service() {
         preserveAlbumIntegrity: Boolean,
         prefetchEnabled: Boolean,
         generateCodeIndex: Boolean,
+        sourceTopicId: Long,
+        sourceTopicTitle: String,
+        targetTopicId: Long,
+        targetTopicTitle: String,
     ): CloneTaskEntity {
         val task = CloneTaskEntity(
             id = System.currentTimeMillis(),
@@ -270,6 +300,10 @@ class CloneForegroundService : Service() {
             preserveAlbumIntegrity = preserveAlbumIntegrity,
             prefetchEnabled = prefetchEnabled,
             generateCodeIndex = generateCodeIndex,
+            sourceTopicId = sourceTopicId,
+            sourceTopicTitle = sourceTopicTitle,
+            targetTopicId = targetTopicId,
+            targetTopicTitle = targetTopicTitle,
         )
         database.cloneTaskDao().insert(task)
         return task
@@ -370,6 +404,7 @@ class CloneForegroundService : Service() {
     private suspend fun runCloningLoop(initialTask: CloneTaskEntity) {
         val taskDao = database.cloneTaskDao()
         val msgDao = database.cloneMessageDao()
+        val checkpointDao = database.cloneCheckpointDao()
         var currentTask = initialTask
         activeLoopTask = currentTask
 
@@ -382,6 +417,18 @@ class CloneForegroundService : Service() {
 
             override suspend fun getPendingMessages(taskId: Long): List<CloneMessageEntity> {
                 return msgDao.getPendingMessages(taskId)
+            }
+
+            override suspend fun getPendingMessagesPaged(
+                taskId: Long,
+                afterMessageId: Long,
+                limit: Int,
+            ): List<CloneMessageEntity> {
+                return msgDao.getPendingMessagesPage(taskId, afterMessageId, limit)
+            }
+
+            override suspend fun getMaxMessageId(taskId: Long): Long {
+                return msgDao.getMaxMessageId(taskId)
             }
 
             override suspend fun countByStatus(taskId: Long, status: String): Int {
@@ -430,6 +477,18 @@ class CloneForegroundService : Service() {
 
             override suspend fun updateStatus(taskId: Long, status: String, updatedAt: Long) {
                 taskDao.updateStatus(taskId, status, updatedAt)
+            }
+
+            override suspend fun getCheckpoint(
+                sourceChatId: Long,
+                targetChatId: Long,
+                sourceTopicId: Long,
+            ): CloneCheckpointEntity? {
+                return checkpointDao.getCheckpoint(sourceChatId, targetChatId, sourceTopicId)
+            }
+
+            override suspend fun upsertCheckpoint(checkpoint: CloneCheckpointEntity) {
+                checkpointDao.upsertCheckpoint(checkpoint)
             }
         }
 
@@ -496,15 +555,22 @@ class CloneForegroundService : Service() {
         forceImmediate: Boolean = false,
     ) {
         val now = SystemClock.elapsedRealtime()
+        val clonedDelta = if (lastDispatchedClonedCount >= 0) {
+            (task.clonedCount - lastDispatchedClonedCount).coerceAtLeast(0)
+        } else {
+            PROGRESS_MESSAGE_STEP
+        }
         if (!forceImmediate &&
             floodWaitSeconds == null &&
             !isPaused &&
             task.status == CloneTaskStatus.RUNNING &&
-            (now - lastProgressDispatchMs) < PROGRESS_THROTTLE_MS
+            (now - lastProgressDispatchMs) < PROGRESS_THROTTLE_MS &&
+            clonedDelta < PROGRESS_MESSAGE_STEP
         ) {
             return
         }
         lastProgressDispatchMs = now
+        lastDispatchedClonedCount = task.clonedCount
 
         _progressState.value = CloneProgressState(
             activeTask = task,
@@ -615,7 +681,8 @@ class CloneForegroundService : Service() {
         private const val TAG = "CloneForegroundService"
         private const val CHANNEL_ID = "teleclone_sync_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val PROGRESS_THROTTLE_MS = 200L
+        private const val PROGRESS_THROTTLE_MS = 500L
+        private const val PROGRESS_MESSAGE_STEP = 10
 
         const val ACTION_START = "com.teleclone.app.action.START_CLONE"
         const val ACTION_PAUSE = "com.teleclone.app.action.PAUSE_CLONE"
@@ -635,6 +702,10 @@ class CloneForegroundService : Service() {
         const val EXTRA_PRESERVE_ALBUM_INTEGRITY = "extra_preserve_album_integrity"
         const val EXTRA_PREFETCH_ENABLED = "extra_prefetch_enabled"
         const val EXTRA_GENERATE_CODE_INDEX = "extra_generate_code_index"
+        const val EXTRA_SOURCE_TOPIC_ID = "extra_source_topic_id"
+        const val EXTRA_SOURCE_TOPIC_TITLE = "extra_source_topic_title"
+        const val EXTRA_TARGET_TOPIC_ID = "extra_target_topic_id"
+        const val EXTRA_TARGET_TOPIC_TITLE = "extra_target_topic_title"
 
         private val _progressState = MutableStateFlow(CloneProgressState())
         val progressState: StateFlow<CloneProgressState> = _progressState.asStateFlow()
@@ -652,6 +723,10 @@ class CloneForegroundService : Service() {
             preserveAlbumIntegrity: Boolean = true,
             prefetchEnabled: Boolean = false,
             generateCodeIndex: Boolean = false,
+            sourceTopicId: Long = 0L,
+            sourceTopicTitle: String = "",
+            targetTopicId: Long = 0L,
+            targetTopicTitle: String = "",
         ) {
             val intent = Intent(context, CloneForegroundService::class.java).apply {
                 action = ACTION_START
@@ -666,6 +741,10 @@ class CloneForegroundService : Service() {
                 putExtra(EXTRA_PRESERVE_ALBUM_INTEGRITY, preserveAlbumIntegrity)
                 putExtra(EXTRA_PREFETCH_ENABLED, prefetchEnabled)
                 putExtra(EXTRA_GENERATE_CODE_INDEX, generateCodeIndex)
+                putExtra(EXTRA_SOURCE_TOPIC_ID, sourceTopicId)
+                putExtra(EXTRA_SOURCE_TOPIC_TITLE, sourceTopicTitle)
+                putExtra(EXTRA_TARGET_TOPIC_ID, targetTopicId)
+                putExtra(EXTRA_TARGET_TOPIC_TITLE, targetTopicTitle)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

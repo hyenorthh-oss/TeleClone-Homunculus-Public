@@ -28,13 +28,23 @@ object ReportExporter {
 
         return buildString {
             appendLine("====================================================")
-            appendLine("  TELECLONE HOMUNCULUS EDITION — RELATÓRIO FINAL")
+            appendLine("  TELECLONE HOMUNCULUS V7 — RELATÓRIO FINAL")
             appendLine("====================================================")
             appendLine("Gerado em        : $timestamp")
             appendLine("ID da Tarefa     : ${task.id}")
             appendLine("Status           : ${task.status}")
             appendLine("Origem           : ${task.sourceTitle} (${task.sourceChatId})")
+            if (task.sourceTopicId > 0L) {
+                val topicName = task.sourceTopicTitle.ifBlank { "Tópico #${task.sourceTopicId}" }
+                appendLine("Tópico Origem    : $topicName (${task.sourceTopicId})")
+            }
             appendLine("Destino          : ${task.targetTitle} (${task.targetChatId})")
+            if (task.targetTopicId != 0L) {
+                val targetName = task.targetTopicTitle.ifBlank {
+                    if (task.targetTopicId < 0L) "Chat Geral" else "Tópico #${task.targetTopicId}"
+                }
+                appendLine("Tópico Destino   : $targetName (${task.targetTopicId})")
+            }
             appendLine("Modo de Envio    : ${if (task.isBatchMode) "Modo Lote (bloco=${task.batchBlockSize}, jitter=${task.batchJitterMinMs}..${task.batchJitterMaxMs}ms, prefetch=${task.prefetchEnabled})" else "Modo Padrão"}")
             appendLine("----------------------------------------------------")
             appendLine("ESTATÍSTICAS")

@@ -6,18 +6,20 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneMessageEntity
 import com.teleclone.app.data.model.CloneTaskEntity
 
 @Database(
-    entities = [CloneTaskEntity::class, CloneMessageEntity::class],
-    version = 4,
+    entities = [CloneTaskEntity::class, CloneMessageEntity::class, CloneCheckpointEntity::class],
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun cloneTaskDao(): CloneTaskDao
     abstract fun cloneMessageDao(): CloneMessageDao
+    abstract fun cloneCheckpointDao(): CloneCheckpointDao
 
     companion object {
         @Volatile
@@ -76,6 +78,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE clone_tasks ADD COLUMN sourceTopicId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE clone_tasks ADD COLUMN sourceTopicTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE clone_tasks ADD COLUMN targetTopicId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE clone_tasks ADD COLUMN targetTopicTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE clone_tasks ADD COLUMN checkpointMessageId INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS clone_checkpoints (
+                        sourceChatId INTEGER NOT NULL,
+                        targetChatId INTEGER NOT NULL,
+                        sourceTopicId INTEGER NOT NULL,
+                        targetTopicId INTEGER NOT NULL DEFAULT 0,
+                        lastClonedMessageId INTEGER NOT NULL DEFAULT 0,
+                        totalClonedSoFar INTEGER NOT NULL DEFAULT 0,
+                        updatedAt INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(sourceChatId, targetChatId, sourceTopicId)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -83,7 +109,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "teleclone.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

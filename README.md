@@ -1,6 +1,6 @@
 <div align="center">
 
-# TeleClone Homunculus Edition (Versão V6)
+# TeleClone Homunculus Edition (Versão V7)
 
 **Clonador nativo e resiliente de canais, fóruns e grupos do Telegram para Android com transferência nuvem-a-nuvem via TDLib (MTProto) e interface temática Homunculus.**
 
@@ -10,13 +10,13 @@
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-141418?logo=android&logoColor=2ECC71)](https://developer.android.com)
 [![Build & Release](https://github.com/hyenorthh-oss/TeleClone-Homunculus/actions/workflows/build.yml/badge.svg)](https://github.com/hyenorthh-oss/TeleClone-Homunculus/actions/workflows/build.yml)
 
-[**Baixar APK Homunculus V6 (Releases)**](https://github.com/hyenorthh-oss/TeleClone-Homunculus/releases/latest) · [**Código-Fonte**](https://github.com/hyenorthh-oss/TeleClone-Homunculus) · [**Licença MIT**](LICENSE)
+[**Baixar APK Homunculus V7 (Releases)**](https://github.com/hyenorthh-oss/TeleClone-Homunculus/releases/latest) · [**Código-Fonte**](https://github.com/hyenorthh-oss/TeleClone-Homunculus) · [**Licença MIT**](LICENSE)
 
 </div>
 
 ---
 
-## Visão Geral e Recursos da Versão V6
+## Visão Geral e Recursos da Versão V7
 
 O **TeleClone Homunculus Edition** (`com.teleclone.app.homunculus`) é um cliente Telegram Android nativo de alta performance projetado para sincronização e replicação resiliente entre canais, supergrupos e fóruns com separação de tópicos, proteção ativa anti-ban e identidade visual temática alquímica inspirada no mangá *Homunculus*.
 
@@ -27,7 +27,9 @@ O **TeleClone Homunculus Edition** (`com.teleclone.app.homunculus`) é um client
 - **Fallback para Conteúdo Protegido (`CHAT_FORWARDS_RESTRICTED`):** Canais que bloqueiam encaminhamentos diretos contam com rotina assíncrona automática (`ProtectedContentReuploader`) que faz download em memória/cache local via TDLib e reenvio transparente com limpeza garantida dos arquivos temporários.
 - **Modo Lote Avançado (`BatchMode`) & Anti-Ban Jitter:** Agrupamento de mensagens em blocos configuráveis com intervalo aleatório (*Jitter*) entre envios para mitigação de restrições por limitação de taxa (`FLOOD_WAIT`).
 - **Leitura Antecipada (`Prefetch IO`):** Otimização que pré-carrega e valida o lote seguinte em paralelo no `Dispatchers.IO` enquanto a contagem de atraso é executada, eliminando pausas na interface.
-- **Suporte Nativo a Fóruns e Tópicos:** Mapeamento automático de fóruns (`MessageTopicForum`), replicando a estrutura de tópicos na origem para o destino.
+- **Motor Paginado Anti-Travamento & Checkpoints:** Processamento em streaming por lotes pequenos (50 a 100 mensagens via `fromMessageId`), liberando a RAM após cada lote e salvando checkpoint local por `(sourceChatId, targetChatId, topicId)` para retomada exata.
+- **Clonagem por Tópico Específico (Fóruns):** Detecção automática de chats fórum (`isForum`), seleção de tópico específico via `GetForumTopicHistory` e escolha de destino (espelhar tópicos, chat geral ou tópico específico).
+- **Interface Otimizada a 60 FPS:** `LazyColumn`/`LazyRow` virtualizadas com `key` e `contentType`, estados `@Immutable`, `derivedStateOf` e throttling de progresso.
 - **Indexador com Códigos Curtos (#abc123) & Resumo Fixado:** Geração determinística de códigos curtos de auditoria para cada bloco/tópico e fixação de mensagem-índice navegável no destino.
 - **Segundo Plano Resiliente com WakeLock:** Serviço contínuo em primeiro plano (`CloneForegroundService`) com `PARTIAL_WAKE_LOCK`, notificação persistente com controles rápidos de pausa/retomada e compatibilidade plena com Android 14 (API 34).
 - **Dupla Estética Homunculus:**
@@ -42,7 +44,7 @@ O **TeleClone Homunculus Edition** (`com.teleclone.app.homunculus`) é um client
 
 1. Acesse a aba de **Releases** do projeto:  
    👉 **[https://github.com/hyenorthh-oss/TeleClone-Homunculus/releases/latest](https://github.com/hyenorthh-oss/TeleClone-Homunculus/releases/latest)**
-2. Em **Assets**, baixe o instalador **`TeleClone-Homunculus.apk`** da versão **V6**.
+2. Em **Assets**, baixe o instalador **`TeleClone-Homunculus.apk`** da versão **V7**.
 3. Abra o arquivo baixado para instalar no seu aparelho Android (**Android 8.0 Oreo até Android 14 / API 34+**).
 
 > [!NOTE]

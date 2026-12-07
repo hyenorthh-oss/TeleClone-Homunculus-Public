@@ -1,5 +1,6 @@
 package com.teleclone.app.data.telegram
 
+import com.teleclone.app.data.model.CloneCheckpointEntity
 import com.teleclone.app.data.model.CloneMessageEntity
 import com.teleclone.app.data.model.CloneMessageStatus
 import com.teleclone.app.data.model.CloneSettings
@@ -44,6 +45,7 @@ class CloneEngineIntegrationTest {
     private class InMemoryTaskQueueStore(initialTask: CloneTaskEntity) : TaskQueueStore {
         var task: CloneTaskEntity = initialTask
         val messages = linkedMapOf<Long, CloneMessageEntity>()
+        val checkpoints = linkedMapOf<Triple<Long, Long, Long>, CloneCheckpointEntity>()
 
         override suspend fun saveScannedMessages(items: List<CloneMessageEntity>) {
             items.forEach { messages.putIfAbsent(it.messageId, it) }
@@ -51,6 +53,19 @@ class CloneEngineIntegrationTest {
 
         override suspend fun getPendingMessages(taskId: Long): List<CloneMessageEntity> =
             messages.values.filter { it.taskId == taskId && it.status == CloneMessageStatus.PENDING }.sortedBy { it.messageId }
+
+        override suspend fun getMaxMessageId(taskId: Long): Long =
+            messages.values.filter { it.taskId == taskId }.maxOfOrNull { it.messageId } ?: 0L
+
+        override suspend fun getCheckpoint(
+            sourceChatId: Long,
+            targetChatId: Long,
+            sourceTopicId: Long,
+        ): CloneCheckpointEntity? = checkpoints[Triple(sourceChatId, targetChatId, sourceTopicId)]
+
+        override suspend fun upsertCheckpoint(checkpoint: CloneCheckpointEntity) {
+            checkpoints[Triple(checkpoint.sourceChatId, checkpoint.targetChatId, checkpoint.sourceTopicId)] = checkpoint
+        }
 
         override suspend fun countByStatus(taskId: Long, status: String): Int =
             messages.values.count { it.taskId == taskId && it.status == status }
@@ -235,7 +250,7 @@ class CloneEngineIntegrationTest {
             override suspend fun listForumTopics(chatId: Long): List<ForumTopicDescriptor> = emptyList()
             override suspend fun createForumTopic(chatId: Long, topic: ForumTopicDescriptor): ForumTopicDescriptor = topic
             override suspend fun fetchHistoryPage(chatId: Long, fromMessageId: Long, limit: Int): List<CloneableMessage<Long>> =
-                if (fromMessageId == 0L) sourceMessages else emptyList()
+                sourceMessages.filter { it.id > fromMessageId }.take(limit)
 
             override suspend fun searchChatMessages(chatId: Long, filter: SearchFilterKind, fromMessageId: Long, limit: Int) =
                 SearchPageResult(emptyList<CloneableMessage<Long>>(), 0L)
@@ -290,6 +305,7 @@ class CloneEngineIntegrationTest {
             settingsProvider = { CloneSettings() },
             plannerContext = EmptyCoroutineContext,
             delayFn = { ms -> delay(ms) },
+            onLogWarning = { },
         )
 
         val completed = runner.run(task)
@@ -357,7 +373,7 @@ class CloneEngineIntegrationTest {
                 topic.copy(threadId = topic.threadId * 10L) // 10->100, 20->200
 
             override suspend fun fetchHistoryPage(chatId: Long, fromMessageId: Long, limit: Int): List<CloneableMessage<Long>> =
-                if (fromMessageId == 0L) sourceMessages else emptyList()
+                sourceMessages.filter { it.id > fromMessageId }.take(limit)
 
             override suspend fun searchChatMessages(chatId: Long, filter: SearchFilterKind, fromMessageId: Long, limit: Int) =
                 SearchPageResult(emptyList<CloneableMessage<Long>>(), 0L)
@@ -516,7 +532,7 @@ class CloneEngineIntegrationTest {
             override suspend fun createForumTopic(chatId: Long, topic: ForumTopicDescriptor): ForumTopicDescriptor =
                 topic.copy(threadId = topic.threadId * 10L)
             override suspend fun fetchHistoryPage(chatId: Long, fromMessageId: Long, limit: Int): List<CloneableMessage<Long>> =
-                if (fromMessageId == 0L) msgs else emptyList()
+                msgs.filter { it.id > fromMessageId }.take(limit)
             override suspend fun searchChatMessages(chatId: Long, filter: SearchFilterKind, fromMessageId: Long, limit: Int) =
                 SearchPageResult<Long>(emptyList(), 0L)
             override suspend fun isChatProtected(chatId: Long): Boolean = false

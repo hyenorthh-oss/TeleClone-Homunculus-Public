@@ -3,7 +3,10 @@ package com.teleclone.app.ui.homunculus
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Movie
+import android.graphics.Shader
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -68,6 +71,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -76,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -381,6 +386,7 @@ fun TopWhiteFlame(
 
     val flameColor = palette.topFlameColor
     val haloColor = palette.topFlameHalo
+    val reusableFlamePath = remember { Path() }
 
     Canvas(
         modifier = modifier
@@ -411,6 +417,7 @@ fun TopWhiteFlame(
             val tw = (12.dp.toPx() * (0.45f + 0.55f * frac))
             val th = (h * 0.68f * (0.40f + 0.60f * frac))
             drawFlameTongue(
+                path = reusableFlamePath,
                 cx = lagX,
                 baseY = baseY,
                 width = tw,
@@ -434,6 +441,7 @@ fun TopWhiteFlame(
         // Main sliding flame tuft
         val mainFlicker = sin(tSec * 11.5f) * 0.6f + sin(tSec * 19.3f) * 0.4f
         drawFlameTongue(
+            path = reusableFlamePath,
             cx = headX,
             baseY = baseY,
             width = 16.dp.toPx(),
@@ -459,6 +467,7 @@ fun TopWhiteFlame(
 }
 
 private fun DrawScope.drawFlameTongue(
+    path: Path,
     cx: Float,
     baseY: Float,
     width: Float,
@@ -469,26 +478,25 @@ private fun DrawScope.drawFlameTongue(
     val halfW = width * 0.5f
     val tipX = cx + flicker * width * 0.24f
     val tipY = (baseY - height).coerceAtLeast(1f)
-    val path = Path().apply {
-        moveTo(cx - halfW, baseY)
-        cubicTo(
-            cx - halfW * 0.95f,
-            baseY - height * 0.42f,
-            cx - halfW * 0.20f + flicker * 2f,
-            baseY - height * 0.78f,
-            tipX,
-            tipY,
-        )
-        cubicTo(
-            cx + halfW * 0.30f + flicker * 2f,
-            baseY - height * 0.72f,
-            cx + halfW * 0.95f,
-            baseY - height * 0.38f,
-            cx + halfW,
-            baseY,
-        )
-        close()
-    }
+    path.rewind()
+    path.moveTo(cx - halfW, baseY)
+    path.cubicTo(
+        cx - halfW * 0.95f,
+        baseY - height * 0.42f,
+        cx - halfW * 0.20f + flicker * 2f,
+        baseY - height * 0.78f,
+        tipX,
+        tipY,
+    )
+    path.cubicTo(
+        cx + halfW * 0.30f + flicker * 2f,
+        baseY - height * 0.72f,
+        cx + halfW * 0.95f,
+        baseY - height * 0.38f,
+        cx + halfW,
+        baseY,
+    )
+    path.close()
     drawPath(path = path, color = color)
 }
 
@@ -1025,28 +1033,36 @@ fun RainbowStatusBox(
     val transition = rememberInfiniteTransition(label = "RainbowStatusMotion")
     val colorPhase by transition.animateFloat(
         initialValue = 0f,
-        targetValue = NEON_RAINBOW_STOPS.size.toFloat(),
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 3_600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "NeonCyclePhase",
     )
-    val glintPos by transition.animateFloat(
-        initialValue = -0.25f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "WhiteGlintSweep",
-    )
 
-    val animatedText = buildRainbowGlintAnnotatedString(
-        text = statusText,
-        colorPhase = colorPhase,
-        glintPosition = glintPos,
-    )
+    val rainbowBrush = remember(colorPhase) {
+        val stopsInt = (NEON_RAINBOW_STOPS + NEON_RAINBOW_STOPS.first()).map { it.toArgb() }.toIntArray()
+        object : ShaderBrush() {
+            override fun createShader(size: Size): Shader {
+                val width = size.width.coerceAtLeast(120f)
+                val matrix = Matrix().apply {
+                    setTranslate(-width * colorPhase, 0f)
+                }
+                return LinearGradient(
+                    0f,
+                    0f,
+                    width,
+                    0f,
+                    stopsInt,
+                    null,
+                    Shader.TileMode.REPEAT,
+                ).apply {
+                    setLocalMatrix(matrix)
+                }
+            }
+        }
+    }
 
     val resolvedBorder = borderColor ?: palette.statusBoxBorder
     val shape = RoundedCornerShape(8.dp)
@@ -1078,8 +1094,8 @@ fun RainbowStatusBox(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Text(
-                text = animatedText,
-                style = textStyle,
+                text = statusText,
+                style = textStyle.copy(brush = rainbowBrush),
                 textAlign = textAlign,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
